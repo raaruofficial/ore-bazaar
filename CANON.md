@@ -141,14 +141,42 @@ Name accepted + repo ordered 23:09. Merchant reports tied in 23:10.
 - **Live**: GitHub Pages via `.github/workflows/pages.yml` (the Quarry's
   workflow shape); served bundle hash verified at the live URL.
 
+## Proof — v2 overhaul (2026-12-05, grade ceiling EMULATION-PROVEN)
+
+- **Determinism, extended**: the recount now mirrors the earned-placement
+  rule (SLOT_TABLE + lifetime ranking + jitter) and the dump carries a
+  `layout` key: **RECOUNT MATCH exact on the shipped build** — the fold,
+  the figures, AND the geography.
+- **Capture matrix**: `bazaar-shots-2026-12-05/` — the full v1 matrix
+  re-shot on the new plan (dawn/trading/settlement/dusk/night/gazette/
+  festival settlement/caravan/report/board/regulars) + two close
+  framings (13 focus, 14 wheel-zoom detail) where paving, roof tile,
+  awning weave and wood read individually. Every frame reviewed to the
+  last frame. Before/after pair: 2026-12-04 vs 2026-12-05 `02-trading`.
+- **Mechanisms matrix**: `tools/rig.mjs mech` — 18 named cases (M1,
+  M2a–c, M3–M13) with instrumented CDP input and live state probes:
+  **18/18 PASS** on the shipped build (`mech-results.json` beside the
+  frames). Headlines: played fold == seeked fold byte-identical at the
+  same offset (M8); visibility freeze is transport state, proven under
+  pumped frames (M11); every mechanism works at governor stage 2 (M12).
+- **Live**: commit `df2c821`; served bundle `index-CAPy1zAN.js` md5
+  `d512dc05e60e1ceb8814d026800092e2` verified byte-identical at
+  https://raaruofficial.github.io/ore-bazaar/ ; dist 2.0 MB total.
+
 ## Honest debits
 
 - Fixtures only. No live-chain calls; the census poller is untouched.
-- Night Market teal is a tint, not the full ghost-stall treatment.
+- Night Market is a lighting phase (indigo + lantern pools), not a
+  separate ghost-stall treatment.
 - The caravan cart is small at plaza framing in stills (its sparkle trail
   and the entry frame carry it; it reads in motion).
-- Keeper name tags overlap in the dawn gate queue at plaza framing;
-  they resolve as keepers take their pitches, and the snap camera is the
-  inspection path.
-- Device feel (real finger, real GPU) is unproven — emulation only, like
-  the Quarry before its device sitting.
+- The whole-town default framing is a deliberate one-glance read:
+  figures and tags are small at that distance (the dawn queue now
+  forms in two spaced files — the v1 tag blob is gone); the snap
+  camera is the inspection path.
+- At plaza framing the stall pads' heat tint and the ring road read
+  more than individual stall dressing; the kit's detail is a
+  near-framing pleasure (frames 13/14), not a plaza-distance one.
+- Device feel (real finger, real GPU) is unproven — emulation only,
+  like the Quarry before its device sitting. The Seeker sitting now
+  also carries the v2 transport + stage-2 governor checks.
