@@ -1,87 +1,105 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createParticles } from './particles.js';
 import { createKeepers, liveryFor } from './keepers.js';
 import { createCrowd } from './crowd.js';
 import { buildStall, setStallDark, setStallGarland, setStallLampIntensity } from './stalls.js';
+import { SLOT_TABLE, districtOf } from './layout.js';
+import { tex } from './textures.js';
+import { PAL } from './palette.js';
 import { mulberry32 } from './feed.js';
 
-// The plaza — ORE BAZAAR's one screen. A 5x5 market square whose 25
-// pitches ARE the round's 25 tiles: stall at each pitch, keeper at
-// the stall they're working, crowd density from the fold, and a day
-// that turns dawn -> trading -> settlement -> dusk -> night on the
-// round flow. Camera, picking, governor and tag discipline are the
-// Quarry's proven patterns, re-fitted to a plaza.
+// The town — ORE BAZAAR v2. A composed market town, not a grid:
+// a main street runs from the south gate to a plaza circle; the
+// bell tower stands at the circle's heart with its fountain; the
+// 25 pitches are DEALT to composed slots by earned placement
+// (layout.js) — champions' row at the circle mouth and ring, the
+// quiet to the back lanes — with real walking space between
+// stalls. Every surface wears a real CC0 texture (textures.js)
+// tinted from the one palette; the light is golden-hour first.
+//
+// Mechanisms are the hardened set (owner 2026-12-05): unified
+// pointer gestures (tap = pointer-up, <=10px, <=600ms; pinch is
+// the app's, never the browser's), desired-state damped camera
+// (overshoot impossible), distance-aware focus bias, drag detaches
+// snap, tap-away preserves user zoom, double-tap-empty goes home.
 
-const TILE = 2.2;
-const GAP = 0.16;
-const PITCH = TILE + GAP;
-const SPAN = 5 * TILE + 4 * GAP;
-
-const AZ_BASE = (45 * Math.PI) / 180;
-const EL_BASE = (41 * Math.PI) / 180;
-const HOME_TARGET = new THREE.Vector3(-0.8, 0, -0.8);
+const AZ_BASE = (40 * Math.PI) / 180;
+const EL_BASE = (46 * Math.PI) / 180;
+const HOME_TARGET = new THREE.Vector3(0, 0.2, 2.6);
+const GROUND_Y = 0.04;
 
 const HEAT_STOPS = [
-  new THREE.Color(0x14100c),
+  new THREE.Color(0x2a2018),
   new THREE.Color(0x1e40af),
   new THREE.Color(0x10b981),
   new THREE.Color(0xf59e0b),
   new THREE.Color(0xef4444)
 ];
 
-function tileCenter(tile) {
-  const col = tile % 5;
-  const row = Math.floor(tile / 5);
-  return { x: (col - 2) * PITCH, z: (row - 2) * PITCH };
+// placement: tile -> { x, z, faceRad, slot }
+const placement = new Array(25);
+function setPlacement(tile, slot) {
+  const s = SLOT_TABLE[slot];
+  placement[tile] = { x: s.x, z: s.z, faceRad: (s.faceDeg * Math.PI) / 180, slot };
 }
+for (let t = 0; t < 25; t++) setPlacement(t, t);
 
 function stallAnchor(tile) {
-  const c = tileCenter(tile);
-  // stalls face the plaza centre (the centre pitch faces the gate, south)
-  const dx = -c.x, dz = -c.z;
-  const face = (dx === 0 && dz === 0) ? Math.atan2(0, 1) : Math.atan2(dx, dz);
-  return { x: c.x, z: c.z, face };
+  const p = placement[tile];
+  return { x: p.x, z: p.z, face: p.faceRad };
 }
 
 function gatePoint(i, n) {
-  const cols = Math.max(6, Math.ceil(Math.sqrt(n) * 1.6));
-  const col = i % cols;
-  const row = Math.floor(i / cols);
+  // two files waiting along the main street — a market queue, not
+  // a blob: spaced, staggered, clear of the stall fronts
+  const file = i % 2;
+  const row = Math.floor(i / 2);
   return {
-    x: (col - (cols - 1) / 2) * 0.62,
-    y: 0,
-    z: SPAN / 2 + 1.15 + row * 0.55
+    x: (file ? 1.55 : -1.55) + ((i * 13) % 3 - 1) * 0.06,
+    y: GROUND_Y,
+    z: 16.4 - row * 0.82
   };
 }
 
 const PHASES = {
-  dawn:       { sky: 0x6e5570, hemiSky: 0xffd9a0, hemiGround: 0x3a2415, hemi: 0.55, sun: 0xff9a5c, sunI: 0.85, sunPos: [14, 4, 2],   amb: 0.18, lantern: 0.45, lamp: 0.8 },
-  trading:    { sky: 0x8fb8cf, hemiSky: 0xbfe3ff, hemiGround: 0x5a4632, hemi: 0.95, sun: 0xffe6b8, sunI: 1.6,  sunPos: [8, 16, 6],   amb: 0.30, lantern: 0.05, lamp: 0.15 },
-  settlement: { sky: 0xd9905f, hemiSky: 0xffd9a0, hemiGround: 0x4a2c18, hemi: 0.72, sun: 0xffab4a, sunI: 1.5,  sunPos: [-10, 6, 4],  amb: 0.24, lantern: 0.35, lamp: 0.9 },
-  dusk:       { sky: 0x46355e, hemiSky: 0xc9a0c0, hemiGround: 0x2c1c14, hemi: 0.5,  sun: 0xff7b4d, sunI: 0.55, sunPos: [-12, 3, 2],  amb: 0.16, lantern: 0.8,  lamp: 1.7 },
-  night:      { sky: 0x0a2e35, hemiSky: 0x9fd8d0, hemiGround: 0x0c1f22, hemi: 0.35, sun: 0x8fd0c8, sunI: 0.4,  sunPos: [-6, 14, -8], amb: 0.12, lantern: 1.0,  lamp: 2.3 }
+  dawn:       { sky: 0xe8a58c, hemiSky: 0xffd9b0, hemiGround: 0x6a4a34, hemi: 0.6,  sun: 0xffb37a, sunI: 1.1,  sunPos: [16, 5, 4],    amb: 0.22, lantern: 0.5,  lamp: 0.9 },
+  trading:    { sky: 0xa8c8e0, hemiSky: 0xd8ecff, hemiGround: 0x7a6248, hemi: 1.0,  sun: 0xffe2b0, sunI: 1.7,  sunPos: [10, 18, 7],   amb: 0.34, lantern: 0.06, lamp: 0.18 },
+  settlement: { sky: 0xf0a868, hemiSky: 0xffd9a0, hemiGround: 0x5a3a24, hemi: 0.78, sun: 0xffb050, sunI: 1.6,  sunPos: [-12, 7, 5],   amb: 0.26, lantern: 0.4,  lamp: 1.0 },
+  dusk:       { sky: 0x7a5a7e, hemiSky: 0xe0a888, hemiGround: 0x3a2a20, hemi: 0.52, sun: 0xff8a54, sunI: 0.6,  sunPos: [-14, 3.5, 3], amb: 0.18, lantern: 0.85, lamp: 1.8 },
+  night:      { sky: 0x2c3a5e, hemiSky: 0x8aa0c8, hemiGround: 0x1e2438, hemi: 0.38, sun: 0xa8c0e8, sunI: 0.35, sunPos: [-7, 15, -9], amb: 0.14, lantern: 1.0,  lamp: 2.4 }
 };
 
 export function createScene(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(PHASES.dawn.sky);
-  scene.fog = new THREE.FogExp2(PHASES.dawn.sky, 0.0055);
+  scene.fog = new THREE.FogExp2(PHASES.dawn.sky, 0.0015);
 
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 500);
 
   // ---------------- lights ----------------
-  const hemi = new THREE.HemisphereLight(0xffd9a0, 0x3a2415, 0.55);
+  const hemi = new THREE.HemisphereLight(0xffd9b0, 0x6a4a34, 0.6);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xff9a5c, 0.85);
-  sun.position.set(14, 4, 2);
+  const sun = new THREE.DirectionalLight(0xffb37a, 1.1);
+  sun.position.set(16, 5, 4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = -26; sun.shadow.camera.right = 26;
+  sun.shadow.camera.top = 26; sun.shadow.camera.bottom = -26;
+  sun.shadow.camera.near = 1; sun.shadow.camera.far = 70;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.03;
   scene.add(sun);
-  const amb = new THREE.AmbientLight(0xffe0b8, 0.18);
+  scene.add(sun.target);
+  const amb = new THREE.AmbientLight(0xffe0b8, 0.22);
   scene.add(amb);
-  const lanternLight = new THREE.PointLight(0xffb45e, 40, 34, 1.6);
-  lanternLight.position.set(0, 3.4, 0);
+  const lanternLight = new THREE.PointLight(0xffb45e, 40, 40, 1.6);
+  lanternLight.position.set(0, 4.6, 0);
   scene.add(lanternLight);
 
   const lightNow = {
@@ -99,150 +117,268 @@ export function createScene(canvas) {
   let lightTarget = PHASES.dawn;
   let phaseName = 'dawn';
 
-  // ---------------- ground + backdrop ----------------
-  const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(30, 40),
-    new THREE.MeshStandardMaterial({ color: 0x66513a, roughness: 1 })
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.06;
-  scene.add(ground);
+  // shared lamp-glass material (lamp posts + street string lights)
+  const lampPostMat = new THREE.MeshStandardMaterial({
+    map: tex('fabric'), color: 0xffe2a8, emissive: 0xffc36b, emissiveIntensity: 0.5, roughness: 0.5
+  });
+  const windowMat = new THREE.MeshStandardMaterial({
+    color: 0x8a6a42, emissive: 0xffca7a, emissiveIntensity: 0.15, roughness: 0.6
+  });
+  let waterMat = null;
 
-  const plazaSlab = new THREE.Mesh(
-    new THREE.BoxGeometry(SPAN + 2.6, 0.12, SPAN + 2.6),
-    new THREE.MeshStandardMaterial({ color: 0x82704f, roughness: 0.97 })
-  );
-  plazaSlab.position.y = -0.06;
-  scene.add(plazaSlab);
-
-  // town silhouette: a ring of rooftops the market sits inside
+  // ---------------- ground + town dressing ----------------
   {
-    const rand = mulberry32(777);
-    const houseMat = new THREE.MeshStandardMaterial({ color: 0x5d4630, roughness: 1 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x463322, roughness: 1 });
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2 + rand() * 0.2;
-      const r = SPAN / 2 + 3.6 + rand() * 1.2;
-      const w = 1.6 + rand() * 1.0;
-      const h = 1.3 + rand() * 1.3;
-      const house = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * 0.8), houseMat);
-      house.position.set(Math.cos(a) * r, h / 2 - 0.05, Math.sin(a) * r);
-      house.rotation.y = -a + Math.PI / 2;
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.78, 0.9 + rand() * 0.5, 4), roofMat);
-      roof.position.set(house.position.x, h + 0.4, house.position.z);
-      roof.rotation.y = house.rotation.y + Math.PI / 4;
-      scene.add(house, roof);
+    const grass = new THREE.Mesh(
+      new THREE.CircleGeometry(64, 44),
+      new THREE.MeshStandardMaterial({ map: tex('grass', 18, 18), color: 0xbdd29e, roughness: 1 })
+    );
+    grass.rotation.x = -Math.PI / 2;
+    grass.position.y = -0.05;
+    grass.receiveShadow = true;
+    scene.add(grass);
+
+    const cobbleMat = new THREE.MeshStandardMaterial({ map: tex('cobble', 4.5, 4.5), color: 0xe6d8b8, roughness: 0.97 });
+    const circle = new THREE.Mesh(new THREE.CylinderGeometry(7.0, 7.0, 0.09, 36), cobbleMat);
+    circle.position.y = -0.005;
+    circle.receiveShadow = true;
+    scene.add(circle);
+    const ringRoad = new THREE.Mesh(new THREE.RingGeometry(7.0, 10.4, 40),
+      new THREE.MeshStandardMaterial({ map: tex('cobble', 6, 6), color: 0xd8c8a6, roughness: 0.97 }));
+    ringRoad.rotation.x = -Math.PI / 2;
+    ringRoad.position.y = 0.005;
+    ringRoad.receiveShadow = true;
+    scene.add(ringRoad);
+    const street = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.09, 13.5),
+      new THREE.MeshStandardMaterial({ map: tex('cobble', 1.6, 4.5), color: 0xe6d8b8, roughness: 0.97 }));
+    street.position.set(0, -0.005, 12.6);
+    street.receiveShadow = true;
+    scene.add(street);
+
+    const dirtMat = new THREE.MeshStandardMaterial({ map: tex('dirt', 6, 2), color: PAL.dirtPath, roughness: 1 });
+    const backLane = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.07, 3.8), dirtMat);
+    backLane.position.set(0, -0.01, -11.8);
+    backLane.receiveShadow = true;
+    scene.add(backLane);
+    for (const sx of [-12.2, 12.2]) {
+      const lane = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.07, 13.5),
+        new THREE.MeshStandardMaterial({ map: tex('dirt', 2, 6), color: PAL.dirtPath, roughness: 1 }));
+      lane.position.set(sx, -0.01, 0.5);
+      lane.receiveShadow = true;
+      scene.add(lane);
     }
   }
 
-  // ---------------- pitch pads (heat) ----------------
-  const pads = [];
-  for (let tile = 0; tile < 25; tile++) {
-    const c = tileCenter(tile);
-    const material = new THREE.MeshStandardMaterial({
-      color: 0x8a7355, roughness: 0.95,
-      emissive: HEAT_STOPS[0].clone(), emissiveIntensity: 1
-    });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(TILE, 0.07, TILE), material);
-    mesh.position.set(c.x, 0.035, c.z);
-    scene.add(mesh);
-    pads.push({ material, heat: 0, target: 0 });
-  }
-
-  // ---------------- stalls ----------------
-  const stallGroups = new Array(25).fill(null);
-  const stallState = new Array(25).fill(null).map(() => ({
-    holder: undefined, tier: -1, golden: false, dark: false, garland: false
-  }));
-  let recordsById = new Map();
-
-  function disposeStall(g) {
-    g.traverse((o) => {
-      if (o.isMesh) {
-        if (o.geometry) o.geometry.dispose();
-        const m = o.material;
-        if (m && m.map && m.map.isCanvasTexture) { m.map.dispose(); m.dispose(); }
-      }
-    });
-  }
-
-  function refreshStalls(list) {
-    for (const s of list || []) {
-      const st = stallState[s.tile];
-      const mustRebuild = st.holder !== s.holder || st.tier !== s.tier || st.golden !== s.golden;
-      st.holder = s.holder; st.tier = s.tier; st.golden = s.golden;
-      if (mustRebuild) {
-        if (stallGroups[s.tile]) {
-          scene.remove(stallGroups[s.tile]);
-          disposeStall(stallGroups[s.tile]);
-        }
-        const rec = s.holder ? recordsById.get(s.holder) : null;
-        const liv = rec ? liveryFor(rec) : { torso: 0x8a7355, helmet: 0x6e5a44 };
-        const g = buildStall({
-          tier: s.tier || 0,
-          livery: liv,
-          handle: rec ? rec.handle : null,
-          golden: !!s.golden
-        });
-        const a = stallAnchor(s.tile);
-        g.position.set(a.x, 0.07, a.z);
-        g.rotation.y = a.face;
-        scene.add(g);
-        stallGroups[s.tile] = g;
-        setStallDark(g, st.dark);
-        setStallGarland(g, st.garland);
-      }
-      if (st.dark !== s.dark) { st.dark = s.dark; if (stallGroups[s.tile]) setStallDark(stallGroups[s.tile], s.dark); }
-      if (st.garland !== s.garland) { st.garland = s.garland; if (stallGroups[s.tile]) setStallGarland(stallGroups[s.tile], s.garland); }
-    }
-  }
-
-  // ---------------- gold stacks (SOL on the pitch this round) ----------------
-  const stacks = [];
-  {
-    const blockGeo = new THREE.BoxGeometry(0.3, 0.16, 0.3);
-    for (let tile = 0; tile < 25; tile++) {
-      const a = stallAnchor(tile);
-      const material = new THREE.MeshStandardMaterial({
-        color: 0xcc7a10, emissive: 0xffb020, emissiveIntensity: 1.1, roughness: 0.4
-      });
-      const group = new THREE.Group();
-      // beside the stall, toward its left front
-      const sin = Math.sin(a.face), cos = Math.cos(a.face);
-      group.position.set(a.x + (-0.78) * cos + 0.55 * sin, 0.07, a.z - (-0.78) * sin + 0.55 * cos);
-      const blocks = [];
-      for (let k = 0; k < 20; k++) {
-        const b = new THREE.Mesh(blockGeo, material);
-        b.position.set((k % 2) * 0.32 - 0.16, Math.floor(k / 2) * 0.17 + 0.08, 0);
-        b.visible = false;
-        group.add(b);
-        blocks.push(b);
-      }
-      scene.add(group);
-      stacks.push({ blocks, lamports: 0, displayed: 0 });
-    }
-  }
-
-  // ---------------- bell tower ----------------
+  // bell tower at the plaza heart + fountain at its base
   const bellPivot = new THREE.Group();
   let bellT = 99;
   {
-    const stone = new THREE.MeshStandardMaterial({ color: 0x6e625a, roughness: 1 });
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(1.5, 4.8, 1.5), stone);
-    const tx = SPAN / 2 + 2.6, tz = -(SPAN / 2 + 2.6);
-    tower.position.set(tx, 2.4, tz);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.5, 1.3, 4), new THREE.MeshStandardMaterial({ color: 0x38281a, roughness: 1 }));
-    roof.position.set(tx, 5.45, tz);
-    roof.rotation.y = Math.PI / 4;
-    scene.add(tower, roof);
-    bellPivot.position.set(tx, 4.45, tz);
+    const stoneMat = new THREE.MeshStandardMaterial({ map: tex('rock', 2, 2), color: PAL.stone, roughness: 1 });
+    const plasterMat = new THREE.MeshStandardMaterial({ map: tex('plaster', 2, 3), color: PAL.cream, roughness: 0.95 });
+    // fountain basin
+    const basin = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.5, 0.46, 22, 1, true), stoneMat);
+    basin.position.y = 0.23;
+    basin.castShadow = true; basin.receiveShadow = true;
+    scene.add(basin);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.1, 8, 26), stoneMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.47;
+    rim.castShadow = true;
+    scene.add(rim);
+    waterMat = new THREE.MeshStandardMaterial({
+      color: PAL.water, roughness: 0.15, metalness: 0.05,
+      emissive: 0xffc36b, emissiveIntensity: 0.05, transparent: true, opacity: 0.94
+    });
+    const water = new THREE.Mesh(new THREE.CircleGeometry(2.3, 22), waterMat);
+    water.rotation.x = -Math.PI / 2;
+    water.position.y = 0.36;
+    scene.add(water);
+    // tower: plinth, shaft, belfry, terracotta cap
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.1, 0.6, 10), stoneMat);
+    plinth.position.y = 0.3;
+    plinth.castShadow = true;
+    scene.add(plinth);
+    const shaft = new THREE.Mesh(new RoundedBoxGeometry(1.55, 4.1, 1.55, 2, 0.05), plasterMat);
+    shaft.position.y = 2.55;
+    shaft.castShadow = true; shaft.receiveShadow = true;
+    scene.add(shaft);
+    const belfry = new THREE.Mesh(new RoundedBoxGeometry(1.8, 0.95, 1.8, 2, 0.04),
+      new THREE.MeshStandardMaterial({ map: tex('wood', 2, 1), color: PAL.honeyDark, roughness: 0.95 }));
+    belfry.position.y = 5.05;
+    belfry.castShadow = true;
+    scene.add(belfry);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(1.65, 1.25, 4),
+      new THREE.MeshStandardMaterial({ map: tex('roof', 2, 1), color: 0xffffff, roughness: 0.95 }));
+    cap.position.y = 6.1;
+    cap.rotation.y = Math.PI / 4;
+    cap.castShadow = true;
+    scene.add(cap);
+    bellPivot.position.set(0, 5.3, 0);
     const bell = new THREE.Mesh(
-      new THREE.SphereGeometry(0.42, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62),
-      new THREE.MeshStandardMaterial({ color: 0xc9973f, emissive: 0x6a4a08, emissiveIntensity: 0.5, roughness: 0.35, metalness: 0.4, side: THREE.DoubleSide })
+      new THREE.SphereGeometry(0.4, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      new THREE.MeshStandardMaterial({ map: tex('metal'), color: 0xd8a83c, emissive: 0x6a4a08, emissiveIntensity: 0.5, roughness: 0.35, metalness: 0.55, side: THREE.DoubleSide })
     );
-    bell.position.y = -0.35;
+    bell.position.y = -0.3;
     bellPivot.add(bell);
     scene.add(bellPivot);
+  }
+
+  // lamp posts: four around the circle, two flanking the street,
+  // and a sagging string of lights across the street between them
+  {
+    const postMat = new THREE.MeshStandardMaterial({ map: tex('wood'), color: PAL.honeyDark, roughness: 0.95 });
+    const postGeo = new THREE.CylinderGeometry(0.045, 0.065, 2.3, 7);
+    const lampGeo = new THREE.SphereGeometry(0.11, 9, 7);
+    function lampPost(x, z) {
+      const p = new THREE.Mesh(postGeo, postMat);
+      p.position.set(x, 1.15, z);
+      p.castShadow = true;
+      scene.add(p);
+      const l = new THREE.Mesh(lampGeo, lampPostMat);
+      l.position.set(x, 2.36, z);
+      scene.add(l);
+    }
+    for (const aDeg of [30, 150, 210, 330]) {
+      const a = (aDeg * Math.PI) / 180;
+      lampPost(Math.sin(a) * 6.3, Math.cos(a) * 6.3);
+    }
+    lampPost(-2.7, 12.2);
+    lampPost(2.7, 12.2);
+    for (let i = 0; i < 5; i++) {
+      const t = i / 4;
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), lampPostMat);
+      l.position.set(-2.7 + t * 5.4, 2.28 - Math.sin(t * Math.PI) * 0.34, 12.2);
+      scene.add(l);
+    }
+  }
+
+  // trees: round blob canopies on tapered trunks around the edges
+  {
+    const rand = mulberry32(4242);
+    const trunkMat = new THREE.MeshStandardMaterial({ map: tex('wood'), color: PAL.honeyDark, roughness: 1 });
+    const leafMats = [PAL.sage, PAL.moss, 0x7fa05e].map((c) =>
+      new THREE.MeshStandardMaterial({ map: tex('leaves'), color: c, roughness: 1 }));
+    const trunkGeo = new THREE.CylinderGeometry(0.09, 0.16, 1.3, 7);
+    const blobGeo = new THREE.IcosahedronGeometry(0.85, 1);
+    for (let i = 0; i < 15; i++) {
+      const a = (i / 15) * Math.PI * 2 + rand() * 0.3;
+      // keep the south gate sector clear (the street walks out there)
+      const toSouth = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
+      if (Math.cos(a) > 0.86) continue;
+      const r = 16.5 + rand() * 3.5;
+      const x = Math.sin(a) * r, z = Math.cos(a) * r * 1.08;
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.position.set(x, 0.6, z);
+      trunk.castShadow = true;
+      scene.add(trunk);
+      const n = 2 + Math.floor(rand() * 2);
+      for (let b = 0; b < n; b++) {
+        const blob = new THREE.Mesh(blobGeo, leafMats[Math.floor(rand() * 3)]);
+        const s = 0.8 + rand() * 0.7;
+        blob.scale.set(s, s * 0.85, s);
+        blob.position.set(x + (rand() - 0.5) * 0.9, 1.55 + rand() * 0.55, z + (rand() - 0.5) * 0.9);
+        blob.castShadow = true;
+        scene.add(blob);
+      }
+      void toSouth;
+    }
+  }
+
+  // houses: the town's own rooftops — taller to the north (the
+  // skyline rises behind the market), the gate left open south
+  {
+    const rand = mulberry32(777);
+    const wallMats = [PAL.cream, PAL.creamDark, 0xeccfb2].map((c) =>
+      new THREE.MeshStandardMaterial({ map: tex('plaster', 2, 2), color: c, roughness: 0.97 }));
+    const roofMats = [0xffffff, 0xf3e2d2, 0xffe9d6].map((c) =>
+      new THREE.MeshStandardMaterial({ map: tex('roof', 2, 1), color: c, roughness: 0.97 }));
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2 + rand() * 0.16;
+      if (Math.cos(a) > 0.88) continue; // south gate gap
+      const rx = 20.5 + rand() * 2.0, rz = 22 + rand() * 2.0;
+      const x = Math.sin(a) * rx, z = Math.cos(a) * rz;
+      const northness = THREE.MathUtils.clamp(-Math.cos(a), 0, 1);
+      const w = 2.2 + rand() * 1.3;
+      const h = 1.7 + northness * 1.7 + rand() * 0.7;
+      const house = new THREE.Mesh(new RoundedBoxGeometry(w, h, w * 0.85, 2, 0.05), wallMats[i % 3]);
+      house.position.set(x, h / 2 - 0.04, z);
+      house.rotation.y = -a;
+      house.castShadow = true;
+      scene.add(house);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.82, 1.0 + rand() * 0.5, 4), roofMats[i % 3]);
+      roof.position.set(x, h + 0.45, z);
+      roof.rotation.y = -a + Math.PI / 4;
+      roof.castShadow = true;
+      scene.add(roof);
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.42), windowMat);
+      const inward = Math.atan2(-x, -z);
+      win.position.set(x + Math.sin(inward) * (w * 0.44), h * 0.55, z + Math.cos(inward) * (w * 0.44));
+      win.rotation.y = inward;
+      scene.add(win);
+    }
+  }
+
+  // gate arch at the street's south end
+  {
+    const postMat = new THREE.MeshStandardMaterial({ map: tex('wood'), color: PAL.honeyDark, roughness: 0.95 });
+    for (const sx of [-2.9, 2.9]) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 3.1, 8), postMat);
+      p.position.set(sx, 1.55, 18.6);
+      p.castShadow = true;
+      scene.add(p);
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), lampPostMat);
+      l.position.set(sx, 3.0, 18.6);
+      scene.add(l);
+    }
+    const beam = new THREE.Mesh(new RoundedBoxGeometry(6.4, 0.28, 0.24, 2, 0.05), postMat);
+    beam.position.set(0, 3.15, 18.6);
+    beam.castShadow = true;
+    scene.add(beam);
+  }
+
+  // grass tufts + flower patches in the negative space (instanced)
+  {
+    const rand = mulberry32(99173);
+    const tuftGeo = new THREE.ConeGeometry(0.07, 0.26, 5);
+    const tuftMat = new THREE.MeshStandardMaterial({ map: tex('leaves'), color: PAL.moss, roughness: 1 });
+    const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, 170);
+    const flowerGeo = new THREE.SphereGeometry(0.055, 6, 5);
+    const flowerMat = new THREE.MeshStandardMaterial({ map: tex('leaves'), color: 0xffffff, roughness: 0.9 });
+    const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, 70);
+    const flowerCols = [new THREE.Color(PAL.rose), new THREE.Color(PAL.butter), new THREE.Color(0xf3e5c8), new THREE.Color(PAL.terracotta)];
+    const dummy = new THREE.Object3D();
+    const clear = (x, z) => {
+      const r = Math.hypot(x, z);
+      if (r < 10.8) return false;                                  // circle + ring road
+      if (Math.abs(x) < 3.6 && z > 4) return false;                // street
+      if (Math.abs(Math.abs(x) - 12.2) < 1.9 && z > -7 && z < 8) return false; // side lanes
+      if (Math.abs(z + 11.8) < 2.2 && Math.abs(x) < 9.5) return false;         // back lane
+      return true;
+    };
+    let ti = 0, fi = 0, guard = 0;
+    while ((ti < 170 || fi < 70) && guard++ < 3000) {
+      const a = rand() * Math.PI * 2;
+      const r = 11 + rand() * 8.5;
+      const x = Math.sin(a) * r, z = Math.cos(a) * r * 1.1;
+      if (!clear(x, z)) continue;
+      if (ti < 170) {
+        dummy.position.set(x, 0.1, z);
+        dummy.scale.setScalar(0.7 + rand() * 0.9);
+        dummy.rotation.set(0, rand() * Math.PI, 0);
+        dummy.updateMatrix();
+        tufts.setMatrixAt(ti++, dummy.matrix);
+      }
+      if (fi < 70 && rand() < 0.45) {
+        dummy.position.set(x + 0.3, 0.09, z + 0.2);
+        dummy.scale.setScalar(0.8 + rand() * 0.6);
+        dummy.updateMatrix();
+        flowers.setMatrixAt(fi, dummy.matrix);
+        flowers.setColorAt(fi, flowerCols[Math.floor(rand() * 4)]);
+        fi++;
+      }
+    }
+    tufts.count = ti;
+    flowers.count = fi;
+    scene.add(tufts, flowers);
   }
 
   // settlement pulse ring
@@ -255,23 +391,148 @@ export function createScene(canvas) {
   scene.add(pulse);
   let pulseT = 99;
 
+  // ---------------- pitch pads (heat) ----------------
+  const pads = [];
+  for (let tile = 0; tile < 25; tile++) {
+    const material = new THREE.MeshStandardMaterial({
+      map: tex('dirt', 1, 1), color: 0xb59a72, roughness: 0.95,
+      emissive: HEAT_STOPS[0].clone(), emissiveIntensity: 1
+    });
+    const mesh = new THREE.Mesh(new RoundedBoxGeometry(2.6, 0.07, 2.6, 2, 0.03), material);
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+    pads.push({ mesh, material, heat: 0, target: 0 });
+  }
+  function placePad(tile) {
+    const p = placement[tile];
+    const pad = pads[tile];
+    pad.mesh.position.set(p.x, GROUND_Y - 0.005, p.z);
+    pad.mesh.rotation.y = p.faceRad;
+  }
+  for (let t = 0; t < 25; t++) placePad(t);
+
+  // ---------------- stalls ----------------
+  const stallGroups = new Array(25).fill(null);
+  const stallState = new Array(25).fill(null).map(() => ({
+    holder: undefined, tier: -1, golden: false, dark: false, garland: false, slot: -1
+  }));
+  let recordsById = new Map();
+
+  function disposeStall(g) {
+    // Kit geometry and textured materials are CACHED and shared
+    // across stalls (stalls.js) — disposing them would break every
+    // other stall. Only the per-stall canvas work (awning stripes,
+    // painted signs) is truly owned by one stall.
+    g.traverse((o) => {
+      if (o.isMesh) {
+        const m = o.material;
+        if (m && m.map && m.map.isCanvasTexture) { m.map.dispose(); m.dispose(); }
+      }
+    });
+  }
+
+  // ---------------- gold stacks (SOL on the pitch this round) ----
+  const stacks = [];
+  {
+    const blockGeo = new RoundedBoxGeometry(0.3, 0.16, 0.3, 2, 0.03);
+    for (let tile = 0; tile < 25; tile++) {
+      const material = new THREE.MeshStandardMaterial({
+        map: tex('metal'), color: 0xd88f18, emissive: 0xffb020, emissiveIntensity: 1.0, roughness: 0.4, metalness: 0.4
+      });
+      const group = new THREE.Group();
+      const blocks = [];
+      for (let k = 0; k < 20; k++) {
+        const b = new THREE.Mesh(blockGeo, material);
+        b.position.set((k % 2) * 0.32 - 0.16, Math.floor(k / 2) * 0.17 + 0.08, 0);
+        b.visible = false;
+        group.add(b);
+        blocks.push(b);
+      }
+      scene.add(group);
+      stacks.push({ group, blocks, lamports: 0, displayed: 0 });
+    }
+  }
+  function placeStack(tile) {
+    const a = stallAnchor(tile);
+    const sin = Math.sin(a.face), cos = Math.cos(a.face);
+    stacks[tile].group.position.set(
+      a.x + (-0.85) * cos + 0.6 * sin, 0.07,
+      a.z - (-0.85) * sin + 0.6 * cos
+    );
+  }
+  for (let t = 0; t < 25; t++) placeStack(t);
+
+  function refreshStalls(list) {
+    for (const s of list || []) {
+      const st = stallState[s.tile];
+      const slotChanged = typeof s.slot === 'number' && s.slot !== st.slot;
+      if (slotChanged) {
+        st.slot = s.slot;
+        setPlacement(s.tile, s.slot);
+        placePad(s.tile);
+        placeStack(s.tile);
+        if (stallGroups[s.tile]) {
+          const a = stallAnchor(s.tile);
+          stallGroups[s.tile].position.set(a.x, 0.07, a.z);
+          stallGroups[s.tile].rotation.y = a.face;
+        }
+      }
+      const mustRebuild = st.holder !== s.holder || st.tier !== s.tier || st.golden !== s.golden;
+      st.holder = s.holder; st.tier = s.tier; st.golden = s.golden;
+      if (mustRebuild) {
+        if (stallGroups[s.tile]) {
+          scene.remove(stallGroups[s.tile]);
+          disposeStall(stallGroups[s.tile]);
+        }
+        const rec = s.holder ? recordsById.get(s.holder) : null;
+        const liv = rec ? liveryFor(rec) : { torso: 0x9a7a56, helmet: 0x77603c };
+        const g = buildStall({
+          tier: s.tier || 0,
+          livery: liv,
+          handle: rec ? rec.handle : null,
+          golden: !!s.golden,
+          district: districtOf(SLOT_TABLE[st.slot >= 0 ? st.slot : s.tile])
+        });
+        const a = stallAnchor(s.tile);
+        g.position.set(a.x, 0.07, a.z);
+        g.rotation.y = a.face;
+        if ((s.tier || 0) >= 3) g.scale.set(1.1, 1.04, 1.1); // shopfronts take the wider plots
+        scene.add(g);
+        stallGroups[s.tile] = g;
+        setStallDark(g, st.dark);
+        setStallGarland(g, st.garland);
+      }
+      if (st.dark !== s.dark) { st.dark = s.dark; if (stallGroups[s.tile]) setStallDark(stallGroups[s.tile], s.dark); }
+      if (st.garland !== s.garland) { st.garland = s.garland; if (stallGroups[s.tile]) setStallGarland(stallGroups[s.tile], s.garland); }
+    }
+  }
+
   // ---------------- the Golden Caravan ----------------
+  // Down the main street from the gate, once around the fountain,
+  // and back out — the road finally means something.
   const caravan = new THREE.Group();
   let caravanT = -1;
   const caravanCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, -(SPAN / 2 + 7)),
-    new THREE.Vector3(0, 0, -5.5),
-    new THREE.Vector3(2.6, 0, -2.2),
-    new THREE.Vector3(2.2, 0, 1.8),
-    new THREE.Vector3(-0.5, 0, 3.8),
-    new THREE.Vector3(0, 0, 7),
-    new THREE.Vector3(0, 0, SPAN / 2 + 7)
+    new THREE.Vector3(0, 0, 19.8),
+    new THREE.Vector3(0, 0, 13),
+    new THREE.Vector3(0.6, 0, 8.6),
+    new THREE.Vector3(3.2, 0, 4.7),
+    new THREE.Vector3(4.5, 0, 0.6),
+    new THREE.Vector3(3.4, 0, -3.2),
+    new THREE.Vector3(0.6, 0, -4.6),
+    new THREE.Vector3(-3.0, 0, -3.4),
+    new THREE.Vector3(-4.5, 0, 0.4),
+    new THREE.Vector3(-3.2, 0, 4.5),
+    new THREE.Vector3(-0.6, 0, 8.6),
+    new THREE.Vector3(0, 0, 13),
+    new THREE.Vector3(0, 0, 19.8)
   ]);
   {
-    const wood = new THREE.MeshStandardMaterial({ color: 0x7a5c38, roughness: 0.9 });
-    const goldCanvas = new THREE.MeshStandardMaterial({ color: 0xd8a83c, roughness: 0.85 });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.4, 2.3), wood);
+    const wood = new THREE.MeshStandardMaterial({ map: tex('wood'), color: PAL.honey, roughness: 0.9 });
+    const goldCanvas = new THREE.MeshStandardMaterial({ map: tex('fabric'), color: 0xe3ac3c, roughness: 0.85 });
+    const base = new THREE.Mesh(new RoundedBoxGeometry(1.5, 0.4, 2.3, 2, 0.06), wood);
     base.position.y = 0.62;
+    base.castShadow = true;
     caravan.add(base);
     const wheelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.09, 12);
     for (const [wx, wz] of [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) {
@@ -287,18 +548,19 @@ export function createScene(canvas) {
     canopy.rotation.z = Math.PI / 2;
     canopy.rotation.y = Math.PI / 2;
     canopy.position.y = 0.85;
+    canopy.castShadow = true;
     caravan.add(canopy);
     for (const pz of [-1.05, 1.05]) {
       const pole = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.5, 0.05), wood);
       pole.position.set(0.6, 1.4, pz);
       const cloth = new THREE.Mesh(
         new THREE.BoxGeometry(0.02, 0.4, 0.55),
-        new THREE.MeshStandardMaterial({ color: 0xe8b33d, emissive: 0x8a5f10, emissiveIntensity: 0.7 })
+        new THREE.MeshStandardMaterial({ map: tex('fabric'), color: PAL.gold, emissive: 0x8a5f10, emissiveIntensity: 0.7 })
       );
       cloth.position.set(0.6, 1.95, pz + 0.26);
       caravan.add(pole, cloth);
     }
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.5, 0.6), wood);
+    const crate = new THREE.Mesh(new RoundedBoxGeometry(0.6, 0.5, 0.6, 2, 0.05), wood);
     crate.position.set(-0.3, 1.05, 0.2);
     caravan.add(crate);
     caravan.visible = false;
@@ -309,7 +571,8 @@ export function createScene(canvas) {
   const fx = createParticles(scene);
   const keepers = createKeepers({ stallAnchor, gatePoint });
   scene.add(keepers.group);
-  const crowd = createCrowd({ stallAnchor, gatePos: { x: 0, z: SPAN / 2 + 1.4 }, plazaHalf: SPAN / 2 });
+  const crowd = createCrowd({ stallAnchor, gatePos: { x: 0, z: 17.4 }, plazaHalf: 13 });
+  crowd.group.position.y = GROUND_Y;
   scene.add(crowd.group);
 
   // ---------------- fold-driven visuals ----------------
@@ -338,7 +601,6 @@ export function createScene(canvas) {
         break;
       }
       case 'round_close': {
-        // THE BELL + the shower: the winning stall erupts
         bellT = 0;
         pulseT = 0;
         const a = stallAnchor(ev.winning_tile);
@@ -349,7 +611,8 @@ export function createScene(canvas) {
           color: new THREE.Color(0xffc63f),
           speed: 3.0, up: 6.0, spread: 2.2, life: 1.3, size: 0.3, gravity: 6
         });
-        crowd.setMode('settlement', { x: a.x, z: a.z });
+        // the crowd gathers at the circle, spilling toward the winner
+        crowd.setMode('settlement', { x: a.x * 0.42, z: a.z * 0.42 });
         break;
       }
       case 'motherlode': {
@@ -368,40 +631,46 @@ export function createScene(canvas) {
     }
   }
 
+  function resetEffects() {
+    caravanT = -1;
+    caravan.visible = false;
+    pulseT = 99;
+    pulse.visible = false;
+    bellT = 99;
+    bellPivot.rotation.x = 0;
+    fx.clear();
+  }
+
   // ---------------- phases ----------------
   function setPhase(name) {
     if (!PHASES[name]) return;
     phaseName = name;
     lightTarget = PHASES[name];
-    crowd.setMode(name === 'trading' ? 'trading' : name, null);
+    crowd.setMode(name === 'dawn' ? 'queue' : name, null);
   }
 
-  // ---------------- camera (the Quarry's desired-state discipline) ----
+  // ---------------- camera (desired-state discipline) -------------
   const fitCorners = [];
-  for (let sx = -1; sx <= 1; sx += 2) {
-    for (let syi = 0; syi < 2; syi++) {
-      const y = syi === 0 ? 0 : 3.2;
-      for (let sz = -1; sz <= 1; sz += 2) {
-        fitCorners.push(new THREE.Vector3(sx * (SPAN / 2 + 2.3), y, sz * (SPAN / 2 + 2.3)));
+  for (const sx of [-14.5, 14.5]) {
+    for (const y of [0, 5]) {
+      for (const sz of [-14, 19.5]) {
+        fitCorners.push(new THREE.Vector3(sx, y, sz));
       }
     }
   }
   const projected = new THREE.Vector3();
-  let fitDistance = 24;
+  let fitDistance = 30;
 
   function direction(az, el) {
     const ce = Math.cos(el);
     return { x: Math.sin(az) * ce, y: Math.sin(el), z: Math.cos(az) * ce };
   }
 
-  // The Quarry's fit method, verbatim in approach: stand the real
-  // camera at a trial distance, project the fit box's corners through
-  // it, and scale so the plaza OVERFLOWS the portrait frame (~112% of
-  // frame width) like the owner's reference framing. (A hand-rolled
-  // quaternion version of this shipped first and framed empty sky —
-  // the proven method replaced it.)
+  // The Quarry's fit method: stand the real camera at a trial
+  // distance, project the fit box's corners, scale so the town
+  // fills the portrait frame.
   function computeFit() {
-    const TRIAL = 26;
+    const TRIAL = 30;
     const dir = direction(AZ_BASE, EL_BASE);
     camera.position.set(
       HOME_TARGET.x + dir.x * TRIAL,
@@ -421,21 +690,34 @@ export function createScene(canvas) {
     const ndcW = maxX - minX;
     const ndcH = maxY - minY;
     fitDistance = camera.aspect < 1
-      ? TRIAL * (ndcW / 2.24)
-      : TRIAL * (ndcH / 1.92);
+      ? TRIAL * (ndcW / 1.92)
+      : TRIAL * (ndcH / 1.8);
   }
 
   const cam = {
-    az: AZ_BASE, el: EL_BASE, dist: 24, target: HOME_TARGET.clone(),
-    dAz: AZ_BASE, dEl: EL_BASE, dDist: 24, dTarget: HOME_TARGET.clone()
+    az: AZ_BASE, el: EL_BASE, dist: 30, target: HOME_TARGET.clone(),
+    dAz: AZ_BASE, dEl: EL_BASE, dDist: 30, dTarget: HOME_TARGET.clone()
   };
   let userDist = null;
   let focusId = null;
 
+  // distance-aware focus bias: aim a touch SHORT of the keeper
+  // (toward the camera) by a distance-scaled bias, so the keeper
+  // rides high in the frame, clear of the merchant card — the
+  // Quarry's lesson, where a fixed bias failed at zoom extremes.
+  function focusTargetFor(pos) {
+    const bias = THREE.MathUtils.clamp(cam.dDist * 0.09, 0.15, 0.85);
+    return new THREE.Vector3(
+      pos.x - Math.sin(cam.az) * bias,
+      0.45,
+      pos.z - Math.cos(cam.az) * bias
+    );
+  }
+
   function focusKeeper(id) {
     focusId = id;
     const pos = keepers.figurePosition(id);
-    if (pos) cam.dTarget.copy(pos).setY(0.4);
+    if (pos) cam.dTarget.copy(focusTargetFor(pos));
     const want = Math.min(userDist || fitDistance, fitDistance * 0.52);
     cam.dDist = Math.max(fitDistance * 0.4, want);
   }
@@ -454,22 +736,17 @@ export function createScene(canvas) {
     cam.dTarget.copy(HOME_TARGET);
   }
 
-  // ---- gestures: the app owns them all (tap / drag / pinch / wheel) --
+  // ---- gestures: ONE unified pointer system ---------------------
+  // The app owns every gesture end to end: the page cannot zoom
+  // (viewport lock + touch-action:none), pinch is measured from
+  // live pointer pairs, a tap is a pointer-up that stayed within
+  // 10px and 600ms and never shared the surface — drags and
+  // pinches can never misfire a selection.
   let tapHandler = null;
   function setMinerTapHandler(fn) { tapHandler = fn; }
 
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
-  let pDown = null;
-  let pinch = null;
-
-  function toNdc(e) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: ((e.clientX - rect.left) / rect.width) * 2 - 1,
-      y: -(((e.clientY - rect.top) / rect.height) * 2 - 1)
-    };
-  }
 
   function pickAt(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
@@ -488,66 +765,104 @@ export function createScene(canvas) {
     return null;
   }
 
-  canvas.addEventListener('pointerdown', (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    if (pinch) return;
-    pDown = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, moved: false };
-  });
-  canvas.addEventListener('pointermove', (e) => {
-    if (!pDown || e.pointerId !== pDown.id) return;
-    const dx = e.clientX - pDown.x;
-    const dy = e.clientY - pDown.y;
-    if (Math.abs(dx) + Math.abs(dy) > 6) pDown.moved = true;
-    if (pDown.moved) {
-      cam.dAz -= dx * 0.005;
-      cam.dEl = THREE.MathUtils.clamp(cam.dEl + dy * 0.004, 0.28, 1.35);
-      pDown.x = e.clientX;
-      pDown.y = e.clientY;
-      if (focusId) { focusId = null; cam.dTarget.copy(HOME_TARGET); }
-    }
-  });
-  canvas.addEventListener('pointerup', (e) => {
-    if (!pDown || e.pointerId !== pDown.id) return;
-    const wasDrag = pDown.moved;
-    const dt = performance.now() - pDown.t;
-    const x = e.clientX, y = e.clientY;
-    pDown = null;
-    if (wasDrag || dt > 600) return;
-    const id = pickAt(x, y);
-    if (tapHandler) tapHandler(id);
-  });
-  canvas.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const f = Math.exp(e.deltaY * 0.0012);
+  const pointers = new Map(); // pointerId -> {x, y}
+  let gesture = null;         // { mode:'maybe'|'drag'|'pinch', x0,y0,t0, maxDisp, lastX,lastY, pinchD }
+
+  function applyZoom(f) {
     userDist = THREE.MathUtils.clamp((userDist || cam.dDist) * f, fitDistance * 0.4, fitDistance * 1.75);
     if (!focusId) cam.dDist = userDist;
-  }, { passive: false });
-  canvas.addEventListener('touchstart', (e) => {
-    if (e.touches.length === 2) {
-      pinch = { d: Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY) };
-      pDown = null;
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* shell quirks */ }
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) {
+      gesture = {
+        mode: 'maybe', x0: e.clientX, y0: e.clientY, t0: performance.now(),
+        maxDisp: 0, lastX: e.clientX, lastY: e.clientY, pinchD: 0
+      };
+    } else if (pointers.size === 2) {
+      // second finger down: the tap/drag is dead — this is a pinch
+      const [p1, p2] = [...pointers.values()];
+      gesture.mode = 'pinch';
+      gesture.pinchD = Math.hypot(p1.x - p2.x, p1.y - p2.y);
     }
-  }, { passive: true });
-  canvas.addEventListener('touchmove', (e) => {
-    if (pinch && e.touches.length === 2) {
-      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-      if (pinch.d > 0) {
-        const f = pinch.d / d;
-        userDist = THREE.MathUtils.clamp((userDist || cam.dDist) * f, fitDistance * 0.4, fitDistance * 1.75);
-        if (!focusId) cam.dDist = userDist;
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const p = pointers.get(e.pointerId);
+    if (!p || !gesture) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (gesture.mode === 'pinch' && pointers.size === 2) {
+      const [p1, p2] = [...pointers.values()];
+      const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+      if (gesture.pinchD > 0 && d > 0) applyZoom(gesture.pinchD / d);
+      gesture.pinchD = d;
+      return;
+    }
+    if (gesture.mode === 'maybe' || gesture.mode === 'drag') {
+      const disp = Math.hypot(e.clientX - gesture.x0, e.clientY - gesture.y0);
+      gesture.maxDisp = Math.max(gesture.maxDisp, disp);
+      if (gesture.mode === 'maybe' && disp > 10) {
+        gesture.mode = 'drag';
+        if (focusId) { focusId = null; cam.dTarget.copy(HOME_TARGET); } // drag-pan detaches snap
       }
-      pinch.d = d;
+      if (gesture.mode === 'drag') {
+        const dx = e.clientX - gesture.lastX;
+        const dy = e.clientY - gesture.lastY;
+        cam.dAz -= dx * 0.005;
+        cam.dEl = THREE.MathUtils.clamp(cam.dEl + dy * 0.004, 0.28, 1.35);
+      }
+      gesture.lastX = e.clientX;
+      gesture.lastY = e.clientY;
     }
-  }, { passive: true });
-  canvas.addEventListener('touchend', () => { pinch = null; }, { passive: true });
-  let lastTapAt = 0;
-  canvas.addEventListener('dblclick', () => { resetView(); });
+  });
+  function endPointer(e, cancelled) {
+    const wasGesture = gesture;
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0) {
+      gesture = null;
+      if (!cancelled && wasGesture && wasGesture.mode === 'maybe') {
+        const dt = performance.now() - wasGesture.t0;
+        if (dt <= 600 && wasGesture.maxDisp <= 10) {
+          const id = pickAt(e.clientX, e.clientY);
+          if (tapHandler) tapHandler(id);
+        }
+      }
+    } else if (pointers.size === 1 && gesture) {
+      // pinch released to one finger: re-arm as a fresh maybe —
+      // the remaining finger can still drag, never retro-tap
+      const [p] = [...pointers.values()];
+      gesture = { mode: 'drag', x0: p.x, y0: p.y, t0: performance.now(), maxDisp: 99, lastX: p.x, lastY: p.y, pinchD: 0 };
+    }
+  }
+  canvas.addEventListener('pointerup', (e) => endPointer(e, false));
+  canvas.addEventListener('pointercancel', (e) => endPointer(e, true));
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    applyZoom(Math.exp(e.deltaY * 0.0012));
+  }, { passive: false });
+  canvas.addEventListener('dblclick', (e) => {
+    // double-tap on EMPTY ground goes home; on a keeper it is just
+    // two selections (the card is the keeper's, not a reset)
+    if (!pickAt(e.clientX, e.clientY)) resetView();
+  });
 
   // ---------------- governor ----------------
   let fpsEstimate = 60;
   let govStage = 0;
   let govTimer = 0;
   let crowdScale = 1;
+  let govForced = null;
+
+  function applyGovernorStage() {
+    crowdScale = govStage === 0 ? 1 : govStage === 1 ? 0.55 : 0.3;
+    fx.setCountScale(crowdScale);
+    const wantShadow = govStage < 2;
+    if (sun.castShadow !== wantShadow) {
+      sun.castShadow = wantShadow;
+      scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+    }
+  }
 
   function updateGovernor(dt) {
     if (dt > 0) {
@@ -557,11 +872,17 @@ export function createScene(canvas) {
     govTimer += dt;
     if (govTimer < 1.2) return;
     govTimer = 0;
+    if (govForced !== null) return;
     if (fpsEstimate < 26 && govStage < 2) govStage += 1;
     else if (fpsEstimate < 42 && govStage < 1) govStage = 1;
     else if (fpsEstimate > 56 && govStage > 0) govStage -= 1;
-    crowdScale = govStage === 0 ? 1 : govStage === 1 ? 0.55 : 0.3;
-    fx.setCountScale(govStage === 0 ? 1 : govStage === 1 ? 0.55 : 0.3);
+    else return;
+    applyGovernorStage();
+  }
+
+  function setGovernorStage(n) {
+    govForced = (n === null || n === undefined) ? null : THREE.MathUtils.clamp(Math.round(n), 0, 2);
+    if (govForced !== null) { govStage = govForced; applyGovernorStage(); }
   }
 
   // ---------------- main loop ----------------
@@ -579,7 +900,6 @@ export function createScene(canvas) {
 
     updateGovernor(dt);
 
-    // lighting ease toward the phase palette
     const k = 1 - Math.exp(-dt * 1.8);
     lightNow.sky.lerp(new THREE.Color(lightTarget.sky), k);
     lightNow.hemiSky.lerp(new THREE.Color(lightTarget.hemiSky), k);
@@ -600,8 +920,12 @@ export function createScene(canvas) {
     sun.color.copy(lightNow.sun);
     sun.intensity = lightNow.sunI;
     sun.position.copy(lightNow.sunPos);
+    sun.target.position.set(0, 0, 2);
     amb.intensity = lightNow.amb;
     lanternLight.intensity = lightNow.lantern * 90;
+    lampPostMat.emissiveIntensity = lightNow.lamp * 0.85;
+    windowMat.emissiveIntensity = 0.12 + lightNow.lamp * 0.5;
+    if (waterMat) waterMat.emissiveIntensity = 0.04 + lightNow.lamp * 0.1;
 
     for (let t = 0; t < 25; t++) {
       const g = stallGroups[t];
@@ -621,7 +945,6 @@ export function createScene(canvas) {
       for (let b = 0; b < s.blocks.length; b++) s.blocks[b].visible = b < n;
     }
 
-    // bell + pulse
     if (bellT < 5) {
       bellT += dt;
       bellPivot.rotation.x = Math.sin(bellT * 9) * 0.45 * Math.exp(-bellT * 1.1);
@@ -634,10 +957,9 @@ export function createScene(canvas) {
       pulse.material.opacity = 0.75 * (1 - f);
     } else pulse.visible = false;
 
-    // caravan
     if (caravanT >= 0) {
       caravanT += dt;
-      const DUR = 11;
+      const DUR = 13;
       const f = caravanT / DUR;
       if (f >= 1) { caravanT = -1; caravan.visible = false; }
       else {
@@ -662,7 +984,7 @@ export function createScene(canvas) {
     const ck = 1 - Math.exp(-dt * 5.5);
     if (focusId) {
       const pos = keepers.figurePosition(focusId);
-      if (pos) cam.dTarget.set(pos.x, 0.4, pos.z);
+      if (pos) cam.dTarget.copy(focusTargetFor(pos));
     }
     cam.az += (cam.dAz - cam.az) * ck;
     cam.el += (cam.dEl - cam.el) * ck;
@@ -676,7 +998,6 @@ export function createScene(canvas) {
     );
     camera.lookAt(cam.target);
 
-    // tags: readable across zoom; governor fades/hides before facts go
     const scaleF = THREE.MathUtils.clamp(cam.dist / fitDistance, 0.75, 1.7);
     keepers.setTagStyle({
       scaleF,
@@ -703,7 +1024,12 @@ export function createScene(canvas) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     computeFit();
-    if (!userDist && !focusId) { cam.dDist = fitDistance; cam.dist = fitDistance; }
+    if (userDist) {
+      userDist = THREE.MathUtils.clamp(userDist, fitDistance * 0.4, fitDistance * 1.75);
+      if (!focusId) cam.dDist = userDist;
+    } else if (!focusId) {
+      cam.dDist = fitDistance; cam.dist = fitDistance;
+    }
   }
 
   function setMiners(records) {
@@ -760,8 +1086,19 @@ export function createScene(canvas) {
     phase: () => phaseName,
     setCrowdDensity,
     refreshStalls,
+    resetEffects,
+    setGovernorStage,
     setRegulars: (ids) => keepers.setRegulars(ids),
     fireBeacon: (id) => keepers.fireBeacon(id),
-    interactionState: () => ({ govStage, fps: Math.round(fpsEstimate), phase: phaseName, caravan: caravanT >= 0, caravanF: caravanT >= 0 ? Math.min(1, caravanT / 11) : -1 })
+    camState: () => ({
+      az: cam.az, el: cam.el, dist: cam.dist,
+      dAz: cam.dAz, dEl: cam.dEl, dDist: cam.dDist,
+      target: { x: cam.target.x, y: cam.target.y, z: cam.target.z },
+      focusId, userDist, fitDistance
+    }),
+    interactionState: () => ({
+      govStage, govForced, fps: Math.round(fpsEstimate), phase: phaseName,
+      caravan: caravanT >= 0, caravanF: caravanT >= 0 ? Math.min(1, caravanT / 13) : -1
+    })
   };
 }

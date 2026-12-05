@@ -1,22 +1,21 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mulberry32 } from './feed.js';
+import { tex } from './textures.js';
+import { LIVERY_PALETTE } from './palette.js';
 
 // Stall-keepers — the Quarry miner figure machinery, re-dressed for
-// the market: same low-poly figure, same .skr billboard name tags
-// (the soul of the thing — a thing on a screen becomes a reference of
-// a real person), same walk-to-work placement law, same selection
-// ring + beacon. Differences: an apron in livery colours instead of
-// a torso block, a hawking wave instead of a pick swing, and the
-// queue is the plaza gate, not a pit rim.
+// the market: same .skr billboard name tags (the soul of the thing —
+// a thing on a screen becomes a reference of a real person), same
+// walk-to-work placement law, same selection ring + beacon. The v2
+// art pass softens them: rounded bodies, woven livery fabric (real
+// CC0 weave texture under the palette tint), warm Stardew colours,
+// and an eased walk instead of the mechanical linear trudge.
 
-const PALETTE = [
-  0xd94f30, 0xe9c46a, 0x2a9d8f, 0x457b9d,
-  0x9b5de5, 0xf15bb5, 0x60a561, 0xe07a5f,
-  0x3d405b, 0x81b29a, 0xf2cc8f, 0xbc4749
-];
-const CHARCOAL = 0x33302c;
-const SKIN = 0xc98d64;
-const APRON = 0xe8dcc0;
+const PALETTE = LIVERY_PALETTE;
+const CHARCOAL = 0x4a3a2a;
+const SKIN = 0xd9a878;
+const APRON = 0xf0e4c8;
 
 function darken(hex, f) {
   const r = Math.round(((hex >> 16) & 255) * f);
@@ -71,26 +70,30 @@ export function createKeepers(deps) {
 
   const matCache = new Map();
   const mat = (hex) => {
+    // woven fabric texture under every figure colour — no flat fills
     const k = hex >>> 0;
     if (!matCache.has(k)) {
-      matCache.set(k, new THREE.MeshStandardMaterial({ color: hex, roughness: 0.88, metalness: 0.03 }));
+      matCache.set(k, new THREE.MeshStandardMaterial({
+        map: tex('fabric', 2, 2), color: hex, roughness: 0.94, metalness: 0.0
+      }));
     }
     return matCache.get(k);
   };
 
   const S = 2.2; // figure scale reference (the Quarry's tile size)
   const geom = {
-    leg: new THREE.BoxGeometry(0.045 * S, 0.11 * S, 0.05 * S),
-    torso: new THREE.BoxGeometry(0.14 * S, 0.13 * S, 0.07 * S),
-    apron: new THREE.BoxGeometry(0.115 * S, 0.105 * S, 0.012 * S),
-    arm: new THREE.BoxGeometry(0.035 * S, 0.12 * S, 0.05 * S),
-    head: new THREE.BoxGeometry(0.09 * S, 0.09 * S, 0.09 * S),
-    band: new THREE.BoxGeometry(0.095 * S, 0.028 * S, 0.095 * S)
+    leg: new THREE.CylinderGeometry(0.02 * S, 0.026 * S, 0.11 * S, 7),
+    torso: new RoundedBoxGeometry(0.145 * S, 0.135 * S, 0.075 * S, 2, 0.02 * S),
+    apron: new RoundedBoxGeometry(0.118 * S, 0.108 * S, 0.014 * S, 2, 0.006 * S),
+    arm: new RoundedBoxGeometry(0.036 * S, 0.12 * S, 0.05 * S, 2, 0.012 * S),
+    head: new RoundedBoxGeometry(0.092 * S, 0.092 * S, 0.092 * S, 2, 0.024 * S),
+    band: new RoundedBoxGeometry(0.098 * S, 0.03 * S, 0.098 * S, 2, 0.01 * S)
   };
 
   function addBox(parent, geometry, material, x, y, z) {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, y, z);
+    mesh.castShadow = true;
     parent.add(mesh);
     return mesh;
   }
@@ -181,7 +184,7 @@ export function createKeepers(deps) {
     const lx = off.fx, lz = 0.95 + off.fz;
     return new THREE.Vector3(
       a.x + lx * cos + lz * sin,
-      0,
+      0.04,
       a.z - lx * sin + lz * cos
     );
   }
@@ -250,8 +253,10 @@ export function createKeepers(deps) {
           m.state = 'work';
           m.walk = null;
         } else {
-          m.figure.position.lerpVectors(w.from, w.to, progress);
-          m.figure.position.y = Math.abs(Math.sin(progress * Math.PI * 6)) * 0.012 * S;
+          // eased stride — soft accelerate/settle, not a conveyor
+          const e = progress * progress * (3 - 2 * progress);
+          m.figure.position.lerpVectors(w.from, w.to, e);
+          m.figure.position.y = Math.abs(Math.sin(progress * Math.PI * 5)) * 0.01 * S;
           const dx = w.to.x - w.from.x;
           const dz = w.to.z - w.from.z;
           m.figure.rotation.y = lerpAngle(m.figure.rotation.y, Math.atan2(dx, dz), Math.min(1, dtSec * 12));

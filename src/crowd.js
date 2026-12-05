@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mulberry32 } from './feed.js';
+import { tex } from './textures.js';
+import { COATS } from './palette.js';
 
 // The crowd — the market's murmur made visible. Anonymous townsfolk
 // (no tags, no identities: identity belongs to the keepers alone) who
@@ -10,8 +13,7 @@ import { mulberry32 } from './feed.js';
 // at settlement they converge on the winning stall; at night they go
 // home and the plaza belongs to the lanterns.
 
-const COATS = [0x6b4f35, 0x54626e, 0x71564a, 0x4d5d43, 0x63586f, 0x77603c, 0x5d4a56, 0x48605a];
-const SKIN = 0xc98d64;
+const SKIN = 0xd9a878;
 
 export function createCrowd(deps) {
   const { stallAnchor, gatePos, plazaHalf } = deps;
@@ -23,23 +25,28 @@ export function createCrowd(deps) {
   const matCache = new Map();
   const mat = (hex) => {
     if (!matCache.has(hex)) {
-      matCache.set(hex, new THREE.MeshStandardMaterial({ color: hex, roughness: 0.92, metalness: 0.02 }));
+      matCache.set(hex, new THREE.MeshStandardMaterial({
+        map: tex('fabric', 2, 2), color: hex, roughness: 0.94, metalness: 0.0
+      }));
     }
     return matCache.get(hex);
   };
+  const woodMat = new THREE.MeshStandardMaterial({ map: tex('wood'), color: 0xb98a52, roughness: 0.92 });
 
-  const bodyGeo = new THREE.BoxGeometry(0.26, 0.42, 0.16);
-  const headGeo = new THREE.BoxGeometry(0.17, 0.17, 0.17);
-  const crateGeo = new THREE.BoxGeometry(0.34, 0.3, 0.34);
+  const bodyGeo = new RoundedBoxGeometry(0.27, 0.43, 0.17, 2, 0.05);
+  const headGeo = new RoundedBoxGeometry(0.18, 0.18, 0.18, 2, 0.05);
+  const crateGeo = new RoundedBoxGeometry(0.34, 0.3, 0.34, 2, 0.04);
 
   for (let i = 0; i < MAX; i++) {
     const g = new THREE.Group();
     const coat = COATS[Math.floor(rand() * COATS.length)];
     const body = new THREE.Mesh(bodyGeo, mat(coat));
     body.position.y = 0.36;
+    body.castShadow = true;
     const head = new THREE.Mesh(headGeo, mat(SKIN));
     head.position.y = 0.68;
-    const crate = new THREE.Mesh(crateGeo, mat(0x7a5c38));
+    head.castShadow = true;
+    const crate = new THREE.Mesh(crateGeo, woodMat);
     crate.position.set(0, 0.52, 0.24);
     crate.visible = false;
     g.add(body, head, crate);

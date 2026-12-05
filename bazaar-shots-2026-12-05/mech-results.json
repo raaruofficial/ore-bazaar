@@ -1,0 +1,110 @@
+[
+ {
+  "id": "M2a",
+  "name": "tap (<=10px, <=600ms) selects",
+  "pass": true,
+  "detail": "selected=m-0019"
+ },
+ {
+  "id": "M2b",
+  "name": "drag never misfires a tap",
+  "pass": true,
+  "detail": "selection unchanged after 42px drag"
+ },
+ {
+  "id": "M2c",
+  "name": "long-press (>600ms) does not select",
+  "pass": true,
+  "detail": "selected=null"
+ },
+ {
+  "id": "M1",
+  "name": "pinch zooms the camera, never the page",
+  "pass": true,
+  "detail": "viewport scale=1, cam dDist 66.2 -> 50.9"
+ },
+ {
+  "id": "M3",
+  "name": "drag-pan detaches snap",
+  "pass": true,
+  "detail": "focus m-0019 -> null, selection kept=true"
+ },
+ {
+  "id": "M4",
+  "name": "tap-away preserves user zoom",
+  "pass": true,
+  "detail": "userDist 50.9 kept, dDist back to 50.9"
+ },
+ {
+  "id": "M5",
+  "name": "double-tap-empty resets home",
+  "pass": true,
+  "detail": "dAz=0.698, userDist=null, dDist=127.3 vs fit 127.3"
+ },
+ {
+  "id": "M6",
+  "name": "mid-flight retarget settles on B",
+  "pass": true,
+  "detail": "focus=m-0005, B tag at 130,515"
+ },
+ {
+  "id": "M7a",
+  "name": "selection survives tabs + phase change",
+  "pass": true,
+  "detail": "card open, selection=m-0005"
+ },
+ {
+  "id": "M7b",
+  "name": "clearing selection leaves no orphans",
+  "pass": true,
+  "detail": "focus and card cleared together"
+ },
+ {
+  "id": "M8",
+  "name": "played fold == seeked fold at same offset",
+  "pass": true,
+  "detail": "offset 14467ms, dumps identical"
+ },
+ {
+  "id": "M9a",
+  "name": "pause freezes the fold offset",
+  "pass": true,
+  "detail": "offset 14466 held over 700ms"
+ },
+ {
+  "id": "M9b",
+  "name": "skip-to-settlement lands at the bell",
+  "pass": true,
+  "detail": "closed=true, winner tile=15, phase=settlement"
+ },
+ {
+  "id": "M9c",
+  "name": "scrub-back restores the earlier fold exactly",
+  "pass": true,
+  "detail": "closed=false again, dump stable across refolds"
+ },
+ {
+  "id": "M10",
+  "name": "rotation keeps selection + sane framing",
+  "pass": true,
+  "detail": "fit 127.3 -> 73.4, selection kept"
+ },
+ {
+  "id": "M11",
+  "name": "tab-hidden freezes, return resumes from the fold",
+  "pass": true,
+  "detail": "frozen at 7516.700000000012 while hidden, resumed to 9149.900000000023"
+ },
+ {
+  "id": "M12",
+  "name": "stage-2 governor: tap + transport intact",
+  "pass": true,
+  "detail": "stage=2, figure-tap selected=m-0019, skip settled=true"
+ },
+ {
+  "id": "M13",
+  "name": "seek mid-caravan: caravan gone, fold is dawn",
+  "pass": true,
+  "detail": "caravan=false, dawn dumps identical"
+ }
+]

@@ -1,28 +1,30 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mulberry32 } from './feed.js';
+import { tex } from './textures.js';
+import { PAL } from './palette.js';
 
-// The stall kit — Minecraft law: every stall in the plaza is assembled
-// from the same defined, combinable pieces (frame posts, counter,
-// awning, crate stack, banner, lantern string, till, shopfront walls,
-// sign). A keeper's standing decides WHICH pieces their stall carries:
+// The stall kit — Minecraft law, Stardew dress (v2 art direction,
+// owner 2026-12-05): every stall is assembled from the same defined,
+// combinable pieces, but now the pieces are REAL textures (CC0
+// ambientCG: wood grain, woven fabric, terracotta tile, plaster,
+// metal plate) tinted from the one palette table, and the shapes
+// are chunky-cute — squat and wide, roofs overhanging, edges
+// rounded, nothing a hard primitive.
 //
-//   tier 0  Lean-to        posts + slanted plank roof + counter plank + 1 crate
-//   tier 1  Awning stall   + striped awning (keeper's livery colours) + till + crates
+//   tier 0  Lean-to        posts + slanted tarp + counter plank + crate + sack
+//   tier 1  Awning stall   + woven striped awning + till + crates + flower box
 //   tier 2  Lantern stall  + lantern string + cloth banner + barrel
-//   tier 3  Shopfront      + back/side walls + roof + painted sign + lantern pair
+//   tier 3  Shopfront      + plaster walls + pitched terracotta roof + sign
+//
+// Districts dress, never data: the west flank (food row) hangs
+// extra lanterns and bunting; the east flank (goods row) stacks
+// crates and barrels; the civic heart gets flower boxes.
 //
 // The tier comes from the town fold (holder's fixture lifetime
 // record) — presentation reads it, never invents it. Wear is real
-// too: a stall whose holder has gone dark gets its shutter board and
-// dims; a stall whose holder takes a day gets a garland; the
-// motherlode holder's stall wears gold trim until the next festival.
-
-const WOOD = 0x7a5c38;
-const WOOD_DARK = 0x5d4429;
-const PLANK = 0x8a6a42;
-const CANVAS = 0xd8c49a;
-const GOLD = 0xe8b33d;
-const ROPE = 0x4a3826;
+// too: a dark holder's stall gets its shutter board; a day-winner's
+// stall wears the garland; the motherlode stall wears gold trim.
 
 function darken(hex, f) {
   const r = Math.round(((hex >> 16) & 255) * f);
@@ -32,13 +34,14 @@ function darken(hex, f) {
 }
 
 const matCache = new Map();
-function mat(hex, opts = {}) {
-  const key = hex + '|' + (opts.e || 0) + '|' + (opts.ei || 0) + '|' + (opts.r ?? 0.9);
+function tmat(texName, tint = 0xffffff, opts = {}) {
+  const key = texName + '|' + tint + '|' + (opts.e || 0) + '|' + (opts.ei || 0) + '|' + (opts.r ?? 0.92) + '|' + (opts.rx || 1) + '|' + (opts.metal || 0);
   if (!matCache.has(key)) {
     matCache.set(key, new THREE.MeshStandardMaterial({
-      color: hex,
-      roughness: opts.r ?? 0.9,
-      metalness: 0.03,
+      map: tex(texName, opts.rx || 1, opts.ry || 1),
+      color: tint,
+      roughness: opts.r ?? 0.92,
+      metalness: opts.metal ?? 0.02,
       emissive: opts.e || 0x000000,
       emissiveIntensity: opts.ei || 0
     }));
@@ -46,173 +49,255 @@ function mat(hex, opts = {}) {
   return matCache.get(key);
 }
 
-function box(parent, w, h, d, material, x, y, z, ry = 0) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+const geoCache = new Map();
+function rbox(w, h, d, r = 0.03) {
+  const key = 'rb' + w + '|' + h + '|' + d + '|' + r;
+  if (!geoCache.has(key)) geoCache.set(key, new RoundedBoxGeometry(w, h, d, 2, r));
+  return geoCache.get(key);
+}
+
+function box(parent, geo, material, x, y, z, ry = 0) {
+  const m = new THREE.Mesh(geo, material);
   m.position.set(x, y, z);
   m.rotation.y = ry;
+  m.castShadow = true;
+  m.receiveShadow = true;
   parent.add(m);
   return m;
 }
 
 function awningTexture(colorA, colorB) {
+  // woven stripes: livery bands with a fine weave grain drawn in
   const cv = document.createElement('canvas');
-  cv.width = 256; cv.height = 64;
+  cv.width = 256; cv.height = 128;
   const g = cv.getContext('2d');
   for (let i = 0; i < 8; i++) {
     g.fillStyle = i % 2 ? colorB : colorA;
-    g.fillRect(i * 32, 0, 32, 64);
+    g.fillRect(i * 32, 0, 32, 128);
   }
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  g.globalAlpha = 0.08;
+  g.fillStyle = '#000000';
+  for (let y = 0; y < 128; y += 3) g.fillRect(0, y, 256, 1);
+  g.globalAlpha = 0.05;
+  g.fillStyle = '#ffffff';
+  for (let x = 0; x < 256; x += 3) g.fillRect(x, 0, 1, 128);
+  g.globalAlpha = 1;
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
 }
 
-function signTexture(text, bg, fg) {
+function signTexture(text) {
   const cv = document.createElement('canvas');
   cv.width = 512; cv.height = 96;
   const g = cv.getContext('2d');
-  g.fillStyle = bg; g.fillRect(0, 0, 512, 96);
-  g.strokeStyle = fg; g.lineWidth = 5; g.strokeRect(7, 7, 498, 82);
-  let size = 46;
+  g.fillStyle = '#3a2a1a'; g.fillRect(0, 0, 512, 96);
+  g.strokeStyle = '#e8b33d'; g.lineWidth = 4; g.strokeRect(7, 7, 498, 82);
+  let size = 44;
   const font = (s) => `700 ${s}px ui-rounded, "Avenir Next", "Segoe UI", system-ui, sans-serif`;
   g.font = font(size);
   while (g.measureText(text).width > 452 && size > 24) { size -= 3; g.font = font(size); }
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = fg;
+  g.fillStyle = '#f3e5c8';
   g.fillText(text, 256, 52);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
 }
 
 function css(hex) { return '#' + (hex >>> 0).toString(16).padStart(6, '0'); }
 
-// Builds one stall. `front` is a unit vector (x,z) the stall faces.
-// All pieces are built facing +z locally, then the group is rotated.
-export function buildStall({ tier, livery, handle, golden }) {
+const FLOWER_COLS = [PAL.rose, PAL.butter, PAL.sage, 0xe8e0f0];
+
+// Builds one stall. Local +z is the front (counter side); the group
+// is rotated to the pitch's face by the scene.
+export function buildStall({ tier, livery, handle, golden, district }) {
   const g = new THREE.Group();
   const rand = mulberry32(handle ? handle.length * 7919 + tier * 131 : 17);
   const colA = css(livery.torso);
-  const colB = css(darken(livery.torso, 0.55));
+  const colB = css(darken(livery.torso, 0.62));
 
-  // platform
-  box(g, 2.0, 0.1, 1.9, mat(PLANK), 0, 0.05, 0);
-  // corner posts
-  const postG = new THREE.BoxGeometry(0.09, 1.25, 0.09);
-  for (const [px, pz] of [[-0.9, -0.8], [0.9, -0.8], [-0.9, 0.8], [0.9, 0.8]]) {
-    const p = new THREE.Mesh(postG, mat(WOOD_DARK));
-    p.position.set(px, 0.72, pz);
+  const woodMat = tmat('wood', PAL.honey);
+  const woodDark = tmat('wood', PAL.honeyDark);
+  const fabricMat = (tint) => tmat('fabric', tint);
+
+  // platform — squat and wide, honey planks
+  box(g, rbox(2.25, 0.12, 2.05, 0.04), woodMat, 0, 0.06, 0);
+  // tapered corner posts
+  const postGeo = new THREE.CylinderGeometry(0.05, 0.075, 1.18, 7);
+  for (const [px, pz] of [[-0.98, -0.85], [0.98, -0.85], [-0.98, 0.85], [0.98, 0.85]]) {
+    const p = new THREE.Mesh(postGeo, woodDark);
+    p.position.set(px, 0.68, pz);
+    p.castShadow = true;
     g.add(p);
   }
-  // counter across the front
-  box(g, 1.9, 0.5, 0.3, mat(WOOD), 0, 0.35, 0.78);
-  box(g, 2.0, 0.06, 0.42, mat(PLANK), 0, 0.63, 0.78);
+  // counter across the front + overhanging top slab
+  box(g, rbox(2.05, 0.4, 0.32, 0.05), woodMat, 0, 0.32, 0.8);
+  box(g, rbox(2.2, 0.06, 0.48, 0.02), tmat('wood', 0xd8b083), 0, 0.55, 0.8);
   // back shelf
-  box(g, 1.8, 0.05, 0.3, mat(WOOD), 0, 0.85, -0.72);
+  box(g, rbox(1.9, 0.05, 0.3, 0.02), woodDark, 0, 0.78, -0.75);
 
   const lanterns = [];
+  let lampMat = null;
+  function makeLampMat() {
+    if (!lampMat) {
+      lampMat = new THREE.MeshStandardMaterial({
+        map: tex('fabric'), color: 0xffe2a8, emissive: 0xffc36b, emissiveIntensity: 0.4, roughness: 0.5
+      });
+    }
+    return lampMat;
+  }
+  function lamp(x, y, z, s = 0.055) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(s, 8, 6), makeLampMat());
+    m.position.set(x, y, z);
+    g.add(m);
+    lanterns.push(m);
+    return m;
+  }
+  function crate(x, y, z, s = 0.4) {
+    return box(g, rbox(s, s, s, 0.04), woodMat, x, y, z, (rand() - 0.5) * 0.2);
+  }
+  function sack(x, y, z, tint) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.21, 9, 7), fabricMat(tint));
+    m.scale.set(1, 0.78, 1);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  }
+  function barrel(x, z) {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.5, 10), woodDark);
+    b.position.set(x, 0.37, z);
+    b.castShadow = true;
+    g.add(b);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.05, 10), tmat('metal', 0x8a8a8a, { metal: 0.5, r: 0.5 }));
+    band.position.set(x, 0.45, z);
+    g.add(band);
+  }
+  function flowerBox(x, z) {
+    box(g, rbox(0.62, 0.14, 0.16, 0.03), woodDark, x, 0.62, z);
+    const cols = [PAL.rose, PAL.butter, PAL.sage];
+    for (let i = 0; i < 4; i++) {
+      const f = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5),
+        new THREE.MeshStandardMaterial({ map: tex('leaves'), color: cols[i % 3], roughness: 0.9 }));
+      f.position.set(x - 0.22 + i * 0.15, 0.73, z);
+      g.add(f);
+    }
+  }
 
   if (tier === 0) {
-    // slanted tarp roof in the keeper's muted livery — a lean-to is
-    // canvas and hope, not an awning yet
-    const tarpMat = new THREE.MeshStandardMaterial({
-      map: awningTexture(css(darken(livery.torso, 0.5)), css(darken(livery.torso, 0.34))),
-      roughness: 0.95, metalness: 0
-    });
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.04, 1.5), tarpMat);
-    roof.position.set(0, 1.42, -0.15);
-    roof.rotation.x = 0.18;
-    g.add(roof);
-    box(g, 0.42, 0.42, 0.42, mat(WOOD), -0.62, 0.31, 0.35); // one crate
+    // slanted woven tarp in the keeper's muted livery — canvas and hope
+    const tarp = new THREE.Mesh(rbox(2.2, 0.05, 1.6, 0.02), new THREE.MeshStandardMaterial({
+      map: awningTexture(css(darken(livery.torso, 0.55)), css(darken(livery.torso, 0.38))),
+      roughness: 0.95
+    }));
+    tarp.position.set(0, 1.32, -0.12);
+    tarp.rotation.x = 0.17;
+    tarp.castShadow = true;
+    g.add(tarp);
+    crate(-0.66, 0.32, 0.32);
+    sack(0.62, 0.24, 0.3, PAL.sage);
   } else {
-    // striped awning over the front two-thirds
-    const awnMat = new THREE.MeshStandardMaterial({
-      map: awningTexture(colA, colB), roughness: 0.95, metalness: 0
-    });
-    const awn = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.04, 1.6), awnMat);
-    awn.position.set(0, 1.38, 0.12);
-    awn.rotation.x = 0.13;
+    // woven striped awning, generous overhang + valance strip
+    const awn = new THREE.Mesh(rbox(2.45, 0.05, 1.85, 0.02), new THREE.MeshStandardMaterial({
+      map: awningTexture(colA, colB), roughness: 0.95
+    }));
+    awn.position.set(0, 1.3, 0.16);
+    awn.rotation.x = 0.12;
+    awn.castShadow = true;
     g.add(awn);
-    // till on the counter
-    box(g, 0.34, 0.22, 0.26, golden ? mat(GOLD, { e: 0x8a5f10, ei: 0.6, r: 0.35 }) : mat(WOOD_DARK), 0.55, 0.77, 0.78);
-    // crates beside the counter — count wobbles by keeper, fixed by seed
+    const valance = new THREE.Mesh(rbox(2.45, 0.16, 0.03, 0.01), new THREE.MeshStandardMaterial({
+      map: awningTexture(colB, colA), roughness: 0.95
+    }));
+    valance.position.set(0, 1.16, 1.06);
+    g.add(valance);
+    // till on the counter — real metal plate, gold trim for the festival holder
+    box(g, rbox(0.36, 0.22, 0.27, 0.04),
+      golden ? tmat('metal', PAL.gold, { e: 0x8a5f10, ei: 0.55, r: 0.35, metal: 0.6 })
+             : tmat('metal', 0xb8b0a0, { r: 0.45, metal: 0.5 }),
+      0.58, 0.69, 0.8);
     const nCrates = 2 + Math.floor(rand() * 2);
     for (let i = 0; i < nCrates; i++) {
-      box(g, 0.4, 0.4, 0.4, mat(WOOD), -0.68 + (i % 2) * 0.44, 0.3 + Math.floor(i / 2) * 0.41, 0.3);
+      crate(-0.7 + (i % 2) * 0.45, 0.32 + Math.floor(i / 2) * 0.41, 0.28);
     }
+    sack(0.7, 0.24, -0.3, PAL.rose);
   }
 
   if (tier >= 2) {
-    // lantern string across the front: catenary of small warm lamps
-    const lampGeo = new THREE.SphereGeometry(0.055, 8, 6);
-    const lampMat = new THREE.MeshStandardMaterial({
-      color: 0x554411, emissive: 0xffc36b, emissiveIntensity: 0.4, roughness: 0.4
-    });
+    // lantern string across the front
     const n = 7;
     for (let i = 0; i < n; i++) {
       const t = i / (n - 1);
-      const x = -0.95 + t * 1.9;
-      const y = 1.3 - Math.sin(t * Math.PI) * 0.16;
-      const lamp = new THREE.Mesh(lampGeo, lampMat);
-      lamp.position.set(x, y, 0.95);
-      g.add(lamp);
-      lanterns.push(lamp);
+      lamp(-0.98 + t * 1.96, 1.2 - Math.sin(t * Math.PI) * 0.15, 1.0, 0.052);
     }
-    g.userData.lampMat = lampMat;
-    // cloth banner hanging at the side, in livery colours
-    const banner = box(g, 0.34, 0.62, 0.03, mat(livery.helmet), -1.0, 0.95, 0.4);
+    // cloth banner at the side, woven, in livery colours
+    const banner = box(g, rbox(0.36, 0.6, 0.03, 0.01), fabricMat(livery.helmet), -1.06, 0.88, 0.4);
     banner.rotation.z = 0.04;
-    // barrel
-    const barrel = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.19, 0.19, 0.5, 10),
-      mat(WOOD_DARK)
-    );
-    barrel.position.set(0.78, 0.35, 0.25);
-    g.add(barrel);
+    barrel(0.82, 0.22);
   }
 
   if (tier >= 3) {
-    // shopfront: back + side walls, flat roof, painted sign, lamp pair
-    box(g, 2.0, 1.5, 0.08, mat(darken(livery.torso, 0.8)), 0, 0.85, -0.86);
-    box(g, 0.08, 1.5, 1.7, mat(darken(livery.torso, 0.7)), -0.96, 0.85, 0);
-    box(g, 0.08, 1.5, 1.7, mat(darken(livery.torso, 0.7)), 0.96, 0.85, 0);
-    box(g, 2.15, 0.07, 2.0, mat(WOOD_DARK), 0, 1.66, 0);
-    const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(1.7, 0.32, 0.05),
-      new THREE.MeshStandardMaterial({
-        map: signTexture((handle || 'stall') + '.skr', '#1c1410', '#ffd76a'),
-        roughness: 0.8
-      })
-    );
-    sign.position.set(0, 1.48, 0.9);
+    // shopfront: plaster walls (tinted toward the livery), pitched
+    // terracotta roof, painted sign, lamp pair, flower box
+    box(g, rbox(2.15, 1.42, 0.09, 0.03), tmat('plaster', PAL.cream), 0, 0.83, -0.92);
+    box(g, rbox(0.09, 1.42, 1.8, 0.03), tmat('plaster', PAL.creamDark), -1.03, 0.83, 0);
+    box(g, rbox(0.09, 1.42, 1.8, 0.03), tmat('plaster', PAL.creamDark), 1.03, 0.83, 0);
+    const roofMat = tmat('roof', 0xffffff, { rx: 2 });
+    const r1 = box(g, rbox(2.5, 0.06, 1.35, 0.02), roofMat, 0, 1.72, 0.5);
+    r1.rotation.x = 0.5;
+    const r2 = box(g, rbox(2.5, 0.06, 1.35, 0.02), roofMat, 0, 1.72, -0.5);
+    r2.rotation.x = -0.5;
+    const sign = new THREE.Mesh(rbox(1.75, 0.34, 0.05, 0.02), new THREE.MeshStandardMaterial({
+      map: signTexture((handle || 'stall') + '.skr'), roughness: 0.85
+    }));
+    sign.position.set(0, 1.42, 0.98);
+    sign.castShadow = true;
     g.add(sign);
-    const lampGeo = new THREE.SphereGeometry(0.06, 8, 6);
-    const lampMat = new THREE.MeshStandardMaterial({
-      color: 0x554411, emissive: 0xffc36b, emissiveIntensity: 0.4, roughness: 0.4
-    });
-    for (const px of [-0.85, 0.85]) {
-      const lamp = new THREE.Mesh(lampGeo, lampMat);
-      lamp.position.set(px, 1.32, 0.92);
-      g.add(lamp);
-      lanterns.push(lamp);
-    }
-    if (!g.userData.lampMat) g.userData.lampMat = lampMat;
+    lamp(-0.88, 1.24, 0.95, 0.058);
+    lamp(0.88, 1.24, 0.95, 0.058);
+    flowerBox(0, 1.02);
   }
 
+  // district dressing — feel only, no data
+  if (district === 'food') {
+    lamp(-1.12, 1.05, 0.95, 0.06);
+    lamp(1.12, 1.05, 0.95, 0.06);
+    // bunting: little woven flags across the front
+    const flagCols = [PAL.rose, PAL.butter, PAL.sage, PAL.terracotta];
+    for (let i = 0; i < 5; i++) {
+      const t = i / 4;
+      const flag = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.16, 3), fabricMat(flagCols[i % 4]));
+      flag.position.set(-0.9 + t * 1.8, 1.08 - Math.sin(t * Math.PI) * 0.08, 1.04);
+      flag.rotation.x = Math.PI;
+      g.add(flag);
+    }
+  } else if (district === 'goods') {
+    crate(0.95, 0.32, -0.45, 0.42);
+    crate(0.95, 0.73, -0.45, 0.34);
+    barrel(-0.85, -0.45);
+  } else if (tier >= 1) {
+    flowerBox(-0.55, 1.0);
+  }
+
+  if (lampMat) g.userData.lampMat = lampMat;
+
   // shutter board (wear): shown when the holder has gone dark
-  const shutter = box(g, 1.7, 0.8, 0.04, mat(darken(PLANK, 0.6)), 0, 0.62, 0.94);
+  const shutter = box(g, rbox(1.8, 0.8, 0.04, 0.02), tmat('wood', darken(PAL.honey, 0.55)), 0, 0.58, 1.0);
   shutter.rotation.z = 0.05;
   shutter.visible = false;
 
-  // garland (the holder took a day): a gold bead string under the awning
+  // garland (the holder took a day): gold beads under the awning
   const garland = new THREE.Group();
   const beadGeo = new THREE.SphereGeometry(0.035, 6, 5);
-  const beadMat = mat(GOLD, { e: 0x8a5f10, ei: 0.7, r: 0.35 });
+  const beadMat = new THREE.MeshStandardMaterial({
+    map: tex('metal'), color: PAL.gold, emissive: 0x8a5f10, emissiveIntensity: 0.7, roughness: 0.35, metalness: 0.5
+  });
   for (let i = 0; i < 9; i++) {
     const t = i / 8;
     const bead = new THREE.Mesh(beadGeo, beadMat);
-    bead.position.set(-0.8 + t * 1.6, 1.18 - Math.sin(t * Math.PI) * 0.1, 0.9);
+    bead.position.set(-0.8 + t * 1.6, 1.1 - Math.sin(t * Math.PI) * 0.1, 0.98);
     garland.add(bead);
   }
   garland.visible = false;
@@ -223,8 +308,6 @@ export function buildStall({ tier, livery, handle, golden }) {
 }
 
 export function setStallDark(stallGroup, dark) {
-  // Darkness is carried by the shutter board + lamps going out (the
-  // scene drives lamp intensity), never by fading shared materials.
   const p = stallGroup.userData.parts;
   if (p) p.shutter.visible = !!dark;
 }

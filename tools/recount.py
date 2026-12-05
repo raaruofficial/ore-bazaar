@@ -38,6 +38,24 @@ def pitch_name(tile):
     return "the " + "-".join(x for x in (ns, ew) if x) + " stalls"
 
 
+# The town plan (mirrors src/layout.js exactly): slots in
+# prominence order; pitches are dealt to slots by holder lifetime
+# deployed (desc, ties by lower tile), un-held tiles count 0.
+SLOT_TABLE = [
+    (3.0, 7.3, -158), (-3.0, 7.3, 158), (5.87, 5.87, -135), (-5.87, 5.87, 135),
+    (8.3, 0, -90), (-8.3, 0, 90), (5.87, -5.87, -45), (0, -8.3, 0),
+    (-5.87, -5.87, 45), (-3.4, 10.4, 90), (3.4, 10.4, -90), (-3.4, 13.6, 90),
+    (3.4, 13.6, -90), (-12.2, 5.5, 90), (12.2, 5.5, -90), (-3.4, 16.8, 90),
+    (3.4, 16.8, -90), (-12.2, 0.5, 90), (12.2, 0.5, -90), (-1.9, -11.8, 0),
+    (-12.2, -4.5, 90), (12.2, -4.5, -90), (1.9, -11.8, 0), (-5.6, -11.8, 0),
+    (5.6, -11.8, 0),
+]
+
+
+def jitter_deg(tile):
+    return ((tile * 29) % 7) - 3
+
+
 def fmt_sol(lamports):
     # JS (n/1e9).toFixed(4); fixture amounts are multiples of 100000
     # lamports, so the 4-decimal rendering is exact.
@@ -293,12 +311,26 @@ def main():
             dark = len(hk.days) >= 2 and days_closed not in hk.per_day
         stalls.append({"tile": t, "holder": h, "tier": tier, "dark": dark})
 
+    def lifetime_of(tile):
+        h = holder_of(tile)
+        if not h:
+            return 0
+        return records[h]["lifetime_deployed_lamports"] if h in records else 0
+
+    order = sorted(range(25), key=lambda t: (-lifetime_of(t), t))
+    layout = [None] * 25
+    for rank, t in enumerate(order):
+        sx, sz, sface = SLOT_TABLE[rank]
+        layout[t] = {"tile": t, "slot": rank, "x": sx, "z": sz,
+                     "faceDeg": sface + jitter_deg(t)}
+
     out = {
         "daysClosed": days_closed,
         "keepers": keepers_out,
         "stalls": stalls,
         "gazette": gazette,
         "motherlodeByDay": motherlode_by_day,
+        "layout": layout,
     }
     json.dump(out, sys.stdout, indent=1, sort_keys=False)
     print()

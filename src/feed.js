@@ -149,7 +149,10 @@ export class EventPlayer {
     } else {
       const delta = nowMs - this._lastTickMs;
       if (delta > 0) {
-        this._offsetMs += delta * this._speed;
+        // clamped: a long frame or a throttled tab must not
+        // fast-forward the day — the transport owns position, and
+        // catching up is an explicit seek, never an accident
+        this._offsetMs += Math.min(delta, 250) * this._speed;
         this._lastTickMs = nowMs;
       }
     }

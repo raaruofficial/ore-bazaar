@@ -25,14 +25,63 @@ Name accepted + repo ordered 23:09. Merchant reports tied in 23:10.
 
 ## The slice (v1 — one market day)
 
-- **The plaza.** 25 stalls on a 5×5 plaza; the 25 tiles ARE the prime
-  pitches. Stall kit from combinable pieces (frame, counter, awning, crate
-  stacks, banner, lantern string, till). Tier from the stall HOLDER's real
-  fixture lifetime deployed (2.5 / 4.5 / 6.5 SOL → tiers 1/2/3):
+- **The plaza.** 25 stalls; the 25 tiles ARE the prime pitches. Stall kit
+  from combinable pieces (frame, counter, awning, crate stacks, banner,
+  lantern string, till). Tier from the stall HOLDER's real fixture lifetime
+  deployed (2.5 / 4.5 / 6.5 SOL → tiers 1/2/3):
   lean-to → awning → lanterns+banner → shopfront. The holder of a pitch is
   the keeper with the most in-loop SOL on it (ties: lower id). Sim City
   placement law: keepers stand at their stalls ~1:1, distributed, not
   clustered; the un-deployed wait at the gate.
+
+## The town plan (v2 — owner verdict 2026-12-05: the grid was generic)
+
+- **Composition.** The flat 5×5 grid is dead. A MAIN STREET runs from the
+  south gate to a central PLAZA CIRCLE kept clear as negative space; the
+  BELL TOWER stands at the circle's heart, fountain at its base — the
+  anchor and the default camera's focal point. Stalls line the street,
+  ring the circle, and fill west/east/back lanes with real walking space.
+  Height composes: lean-tos low toward the south, shopfronts and houses
+  rising to the north. Districts dress only: lanterns + bunting west
+  (food row), crates + barrels east (goods row), flowers civic.
+- **Earned placement.** Slots are listed in prominence order in
+  `src/layout.js` (SLOT_TABLE — the single source of truth). Pitches are
+  dealt to slots by the holder's fixture lifetime record — the same
+  record that sets tiers — descending, ties by lower tile, un-held = 0.
+  Champions' row (circle mouth + ring) reads at a glance. Per-tile face
+  jitter is deterministic: `((tile*29)%7)-3` degrees. Placement is
+  recomputed from the fold and mirrored exactly by the recount
+  (`layout` key in the dump). The fold's pitch ASSIGNMENTS (who holds
+  which tile) are unchanged from v1 — only the geography moved.
+- **Art direction.** Stardew-warm, one palette table (`src/palette.js`)
+  for every material and the UI chrome (cream / ink / honey). Golden-hour
+  key light by default; phases lean dawn rose-gold → warm late-morning →
+  amber settlement → lantern dusk → indigo night with warm pools. Shapes
+  are chunky-cute: squat wide stalls, overhanging roofs, rounded edges,
+  tapered posts, blob-canopy trees.
+- **Textures (owner directive 2026-12-05: "everything real textures").**
+  Every surface class wears a real CC0 map (ambientCG, `public/textures/`):
+  Wood062, Ground031, Rock037, MetalPlates013 (the Quarry set) +
+  PavingStones128 (cobble), Grass001, Plaster001, RoofingTiles012A
+  (the red clay set — 013A is charcoal slate; verified per-pixel),
+  Fabric030 (weave — awnings, livery, crowd coats), Ground106 (foliage).
+  Vertex/palette tint goes ON TOP of textures, never instead of them.
+  The Seeker framework's no-external-textures default is relaxed for
+  this build by the owner's direct word — the same situational ruling
+  he gave the Quarry world.
+- **Mechanisms (hardened to the Quarry snap standard).** One unified
+  pointer system owns all gestures (tap = pointer-up ≤10px ≤600ms;
+  pinch is the app's, page zoom locked out); desired-state damped
+  camera (overshoot impossible) with distance-aware focus bias,
+  drag-detaches-snap, tap-away preserves user zoom, double-tap-empty
+  goes home. ONE selection mechanism (scene taps, board rows, regulars,
+  gazette mentions) whose state survives tabs, phases and camera moves.
+  The day runs on a TRANSPORT state machine (play/pause/speed/scrub/
+  skip-to-settlement): every position is produced by the same fold
+  (`foldTo`), so seeked and played towns are identical at equal event
+  offsets. Resize/orientation keeps framing and selection; tab-hidden
+  freezes and return rebuilds from the fold. Governor stages shed
+  dressing (tags, particles, shadows) but never a mechanism.
 - **The day cycle (the signature).** Each round is one market day:
   DAWN (shutters up, porters haul crates, quiet) → TRADING (crowd density
   scales with the round's keepers + SOL in motion) → SETTLEMENT (the bell;

@@ -14,6 +14,8 @@
 // order (the loop's ROUND_ORDER), 1-based: Day 1 is the first round
 // the town ever plays.
 
+import { computeLayout } from './layout.js';
+
 export const TIER_NAMES = ['Lean-to', 'Awning stall', 'Lantern stall', 'Shopfront'];
 
 // Stall tier from the holder's fixture lifetime record (miners.json
@@ -357,6 +359,19 @@ export function createTownTracker() {
     };
   }
 
+  // Earned placement (v2 town plan): where each tile's stall sits
+  // in the world, dealt by the holder's fixture lifetime record —
+  // the same record that sets tiers. Pure function of the fold;
+  // the recount mirrors it exactly (layout.js + recount.py).
+  function layout() {
+    return computeLayout((tile) => {
+      const h = holderOf(tile);
+      if (!h) return 0;
+      const rec = records.get(h);
+      return rec ? rec.lifetime_deployed_lamports : 0;
+    });
+  }
+
   function dump() {
     const keepersOut = {};
     for (const id of [...keepers.keys()].sort()) {
@@ -376,12 +391,13 @@ export function createTownTracker() {
       keepers: keepersOut,
       stalls,
       gazette: gazette.slice(),
-      motherlodeByDay: [...motherlodeByDay.entries()].map(([d, m]) => ({ day: d, tile: m.tile, amount_ore_atomic: m.amount_ore_atomic }))
+      motherlodeByDay: [...motherlodeByDay.entries()].map(([d, m]) => ({ day: d, tile: m.tile, amount_ore_atomic: m.amount_ore_atomic })),
+      layout: layout()
     };
   }
 
   return {
-    apply, view, holderOf, tierOf, isDark, dump,
+    apply, view, holderOf, tierOf, isDark, dump, layout,
     gazette: () => gazette.slice(),
     day: () => day,
     round: () => currentRound,

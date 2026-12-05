@@ -19,14 +19,14 @@ import { extname, join, normalize } from 'path';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const DIST = join(ROOT, 'dist');
-const SHOTS = join(ROOT, 'bazaar-shots-2026-12-04');
+const SHOTS = join(ROOT, 'bazaar-shots-2026-12-05');
 const CHROME = '/home/hatch/.cache/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell';
 const PORT = 4321;
 const CDP = 9333;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg' };
 const server = createServer((req, res) => {
   let p = normalize(join(DIST, decodeURIComponent(new URL(req.url, 'http://x').pathname)));
   if (p.endsWith('/')) p += 'index.html';
@@ -127,6 +127,46 @@ log('page ready');
 
 const mode = process.argv[2] || 'dump';
 
+if (mode === 'detail') {
+  // just the texture close framing (also the tail of mech mode):
+  // festival fold, focus the champion's stall card-free, then
+  // wheel-zoom the way a player would
+  mkdirSync(SHOTS, { recursive: true });
+  const bx = (expr, awaitP = false) => evalJs('window.__bazaar.' + expr, awaitP);
+  await bx('capSeek("round-motherlode", Number.MAX_SAFE_INTEGER)', true);
+  await sleep(600);
+  const champId = await evalJs(`(() => {
+    const homes = window.__bazaar.snapshot().homes;
+    const layout = window.__bazaar.town().layout;
+    let best = null, bestSlot = 99;
+    for (const [id, h] of Object.entries(homes)) {
+      if (h.tile >= 0 && layout[h.tile].slot < bestSlot) { bestSlot = layout[h.tile].slot; best = id; }
+    }
+    return best;
+  })()`);
+  log('detail keeper:', champId);
+  await bx('closeProfile()');
+  await bx(`focusOnly("${champId}")`);
+  const pump = async (ms) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      try { await send('Page.captureScreenshot', { format: 'png' }); } catch { /* pump */ }
+      await sleep(90);
+    }
+  };
+  await pump(3500);
+  const champPos = await bx(`keeperScreenPos("${champId}")`);
+  if (champPos) {
+    for (let i = 0; i < 3; i++) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(champPos.x), y: Math.round(champPos.y), deltaX: 0, deltaY: -260 });
+      await sleep(120);
+    }
+    await pump(3000);
+  }
+  await shot('14-closeup-detail.png');
+  log('detail shot complete');
+}
+
 if (mode === 'dump') {
   const dump = await evalJs('window.__bazaar.recountAll()', true);
   writeFileSync('/tmp/bazaar-js-dump.json', JSON.stringify(dump, null, 1));
@@ -145,22 +185,34 @@ if (mode === 'dump') {
   // dawn->trading->settlement->dusk->night — was observed end to
   // end in a live playback probe before this technique was adopted.
   const seek = (name, off) => evalJs(`window.__bazaar.capSeek("${name}", ${off})`, true);
+  // settle: wait while PUMPING frames — the headless compositor
+  // only renders on demand, and phase-light lerps, keeper walks
+  // and the damped camera all advance per rendered frame; a plain
+  // sleep would photograph the transition half-finished (it did:
+  // the first v2 trading still wore dawn's sky)
+  async function settle(ms) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      try { await send('Page.captureScreenshot', { format: 'png' }); } catch { /* pump */ }
+      await sleep(90);
+    }
+  }
 
   // --- Day 1: dawn -> trading -> settlement -> dusk -> night ---
   await seek('round-ordinary-1', 200);
-  await sleep(1000);
+  await settle(1600);
   await shot('01-dawn.png');
   await seek('round-ordinary-1', 14000);
-  await sleep(2600);
+  await settle(3200);
   await shot('02-trading.png');
   await seek('round-ordinary-1', 'Number.MAX_SAFE_INTEGER');
-  await sleep(1500);
+  await settle(2200);
   await shot('03-settlement.png');
   await evalJs('window.__bazaar.setPhase("dusk")');
-  await sleep(900);
+  await settle(1600);
   await shot('04-dusk.png');
   await evalJs('window.__bazaar.setPhase("night")');
-  await sleep(900);
+  await settle(1600);
   await shot('05-night-market.png');
   await evalJs('window.__bazaar.switchTab("gazette")');
   await sleep(700);
@@ -211,7 +263,395 @@ if (mode === 'dump') {
   await evalJs('window.__bazaar.switchTab("gazette")');
   await sleep(700);
   await shot('12-gazette-full.png');
+  await evalJs('window.__bazaar.switchTab("plaza")');
+
+  // --- close framing: one stall, near camera — the texture proof.
+  // Pick whoever stands at a prime slot (ring / circle mouth) and
+  // let the snap camera settle on them.
+  const closeId = await evalJs(`(() => {
+    const homes = window.__bazaar.snapshot().homes;
+    const layout = window.__bazaar.town().layout;
+    let best = null, bestSlot = 99;
+    for (const [id, h] of Object.entries(homes)) {
+      if (h.tile >= 0 && layout[h.tile].slot < bestSlot) { bestSlot = layout[h.tile].slot; best = id; }
+    }
+    return best;
+  })()`);
+  log('close-up keeper:', closeId);
+  // focus WITHOUT the card (the card would cover the stall) and
+  // pump frames — the headless compositor only renders on demand,
+  // and the damped camera needs real frames to travel
+  await evalJs('window.__bazaar.closeProfile()');
+  await evalJs(`window.__bazaar.focusOnly("${closeId}")`);
+  {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 6000) {
+      try { await send('Page.captureScreenshot', { format: 'png' }); } catch { /* pump */ }
+      await sleep(100);
+    }
+  }
+  await shot('13-closeup-stall.png');
+  await evalJs('window.__bazaar.resetView()');
   log('capture matrix complete');
+} else if (mode === 'mech') {
+  // ============ MECHANISMS MATRIX (M1–M13) ============
+  // Instrumented runs against the shipped mechanisms, Quarry
+  // S0–S7 style: one named case per behavior, PASS/FAIL printed
+  // from live state probes — never from reading the code.
+  mkdirSync(SHOTS, { recursive: true });
+  const results = [];
+  const bx = (expr, awaitP = false) => evalJs('window.__bazaar.' + expr, awaitP);
+  function report(id, name, pass, detail) {
+    results.push({ id, name, pass: !!pass, detail });
+    log((pass ? 'PASS' : 'FAIL'), id, name, '—', detail);
+  }
+  async function mouse(type, x, y, extra = {}) {
+    await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...extra });
+  }
+  async function tap(x, y, holdMs = 0) {
+    await mouse('mousePressed', x, y);
+    if (holdMs) await sleep(holdMs);
+    await mouse('mouseReleased', x, y);
+  }
+  async function drag(x1, y1, x2, y2, steps = 8) {
+    await mouse('mousePressed', x1, y1);
+    for (let i = 1; i <= steps; i++) {
+      await mouse('mouseMoved', x1 + ((x2 - x1) * i) / steps, y1 + ((y2 - y1) * i) / steps);
+      await sleep(30);
+    }
+    await mouse('mouseReleased', x2, y2);
+  }
+  async function touch(type, points) {
+    await send('Input.dispatchTouchEvent', {
+      type, touchPoints: points.map(([x, y], i) => ({ x, y, id: i + 1 }))
+    });
+  }
+  const cam = () => bx('cam()', false);
+  const sel = () => bx('selectedId()');
+  const dumpStr = async () => JSON.stringify(await bx('town()'));
+  // wait until a keeper is standing still (walks run on render
+  // time; a tap aimed at a walking keeper tests the walk, not the
+  // tap) — probe twice with pumped frames between
+  async function stablePos(id) {
+    let prev = null;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 12000) {
+      try { await send('Page.captureScreenshot', { format: 'png' }); } catch { /* pump */ }
+      const p = await bx(`keeperScreenPos("${id}")`);
+      if (p && prev && Math.hypot(p.x - prev.x, p.y - prev.y) < 2) return p;
+      prev = p;
+      await sleep(300);
+    }
+    return prev;
+  }
+
+  await bx('capSeek("round-ordinary-1", 14000)', true);
+  await sleep(1500);
+
+  // pick a standing keeper for tap tests — an ISOLATED one: tags
+  // are the primary tap target by design, so the target keeper's
+  // screen position must be clear of every other keeper's figure
+  // and tag, or the tap honestly selects the neighbour (that is
+  // the mechanism working, not failing)
+  const tapId = await evalJs(`(async () => {
+    const B = window.__bazaar;
+    const homes = B.snapshot().homes;
+    const ids = Object.keys(homes).filter((id) => homes[id].tile >= 0);
+    const pos = {};
+    for (const id of ids) { pos[id] = { f: B.keeperScreenPos(id), t: B.tagScreenPos(id) }; }
+    let best = null, bestScore = -1;
+    for (const id of ids) {
+      if (!pos[id].f) continue;
+      let nearest = 1e9;
+      for (const other of ids) {
+        if (other === id) continue;
+        for (const k of ['f', 't']) {
+          const p = pos[other][k];
+          if (!p) continue;
+          nearest = Math.min(nearest, Math.hypot(p.x - pos[id].f.x, p.y - pos[id].f.y));
+        }
+      }
+      if (nearest > bestScore) { bestScore = nearest; best = id; }
+    }
+    return best;
+  })()`, true);
+  log('tap target:', tapId);
+  const tapPos = await stablePos(tapId);
+
+  // M2 — tap semantics: quick tap selects; drag doesn't; hold doesn't
+  await tap(tapPos.x, tapPos.y);
+  await sleep(500);
+  report('M2a', 'tap (<=10px, <=600ms) selects', (await sel()) === tapId, 'selected=' + (await sel()));
+  await drag(tapPos.x, tapPos.y, tapPos.x + 42, tapPos.y + 10);
+  await sleep(400);
+  report('M2b', 'drag never misfires a tap', (await sel()) === tapId, 'selection unchanged after 42px drag');
+  await bx('selectKeeper(null)');
+  await tap(tapPos.x, tapPos.y, 850);
+  await sleep(400);
+  report('M2c', 'long-press (>600ms) does not select', (await sel()) === null, 'selected=' + (await sel()));
+
+  // M1 — pinch is the app's; the page never zooms
+  const dBefore = (await cam()).dDist;
+  await touch('touchStart', [[260, 460], [300, 500]]);
+  await sleep(60);
+  await touch('touchMove', [[230, 430], [330, 530]]);
+  await sleep(60);
+  await touch('touchMove', [[200, 400], [360, 560]]);
+  await sleep(60);
+  await touch('touchEnd', []);
+  await sleep(500);
+  const scale = await evalJs('window.visualViewport ? window.visualViewport.scale : 1');
+  const dAfter = (await cam()).dDist;
+  report('M1', 'pinch zooms the camera, never the page', scale === 1 && dAfter < dBefore * 0.97,
+    `viewport scale=${scale}, cam dDist ${dBefore.toFixed(1)} -> ${dAfter.toFixed(1)}`);
+
+  // M3 — drag-pan detaches snap (drag from bare canvas at the
+  // frame's left edge — the merchant card covers the centre-bottom
+  // when a keeper is selected, and a drag that starts on the card
+  // is the card's gesture, not the camera's)
+  await bx(`selectKeeper("${tapId}")`);
+  await sleep(300);
+  const focBefore = (await cam()).focusId;
+  await drag(48, 300, 128, 322);
+  await sleep(400);
+  const focAfter = (await cam()).focusId;
+  report('M3', 'drag-pan detaches snap', focBefore === tapId && focAfter === null,
+    `focus ${focBefore} -> ${focAfter}, selection kept=${(await sel()) === tapId}`);
+
+  // M4 — tap-away preserves user zoom
+  await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 270, y: 480, deltaX: 0, deltaY: -420 });
+  await sleep(500);
+  const ud = (await cam()).userDist;
+  await bx(`selectKeeper("${tapId}")`);
+  await sleep(300);
+  await tap(270, 90); // sky — empty
+  await sleep(600);
+  const c4 = await cam();
+  report('M4', 'tap-away preserves user zoom', (await sel()) === null && Math.abs(c4.userDist - ud) < 0.01 && Math.abs(c4.dDist - ud) < 0.6,
+    `userDist ${ud && ud.toFixed(1)} kept, dDist back to ${c4.dDist.toFixed(1)}`);
+
+  // M5 — double-tap on empty ground resets home
+  await drag(270, 500, 350, 470);
+  await sleep(300);
+  await mouse('mousePressed', 270, 90); await mouse('mouseReleased', 270, 90);
+  await sleep(120);
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 270, y: 90, button: 'left', buttons: 1, clickCount: 2 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 270, y: 90, button: 'left', buttons: 0, clickCount: 2 });
+  await sleep(900);
+  const c5 = await cam();
+  report('M5', 'double-tap-empty resets home', Math.abs(c5.dAz - 0.698) < 0.02 && c5.userDist === null && Math.abs(c5.dDist - c5.fitDistance) < 0.8,
+    `dAz=${c5.dAz.toFixed(3)}, userDist=${c5.userDist}, dDist=${c5.dDist.toFixed(1)} vs fit ${c5.fitDistance.toFixed(1)}`);
+
+  // M6 — mid-flight retargeting settles on the new keeper
+  const ids = await evalJs('Object.keys(window.__bazaar.snapshot().homes).filter((id) => window.__bazaar.snapshot().homes[id].tile >= 0)');
+  const idA = ids[0], idB = ids[Math.min(3, ids.length - 1)];
+  await bx(`selectKeeper("${idA}")`);
+  await sleep(150);
+  await bx(`selectKeeper("${idB}")`);
+  await sleep(2600);
+  const tp6 = await bx(`tagScreenPos("${idB}")`);
+  const inBand = tp6 && tp6.x > 60 && tp6.x < 480 && tp6.y > 150 && tp6.y < 720;
+  report('M6', 'mid-flight retarget settles on B', (await cam()).focusId === idB && inBand,
+    `focus=${(await cam()).focusId}, B tag at ${tp6 ? Math.round(tp6.x) + ',' + Math.round(tp6.y) : 'none'}`);
+
+  // M7 — selection coherence: tabs, phase change, camera move
+  await bx('switchTab("board")'); await sleep(250);
+  await bx('switchTab("gazette")'); await sleep(250);
+  await bx('switchTab("plaza")');
+  await bx('setPhase("dusk")');
+  await sleep(300);
+  const profVisible = await evalJs('!document.getElementById("profile").hidden');
+  report('M7a', 'selection survives tabs + phase change', (await sel()) === idB && profVisible, 'card open, selection=' + (await sel()));
+  await shot('mech-m7-selection.png');
+  await bx('selectKeeper(null)');
+  await sleep(300);
+  const c7 = await cam();
+  report('M7b', 'clearing selection leaves no orphans', (await sel()) === null && c7.focusId === null, 'focus and card cleared together');
+
+  // M8 — transport determinism: played path == seeked path at same offset
+  await bx('foldTo(1, 0)', true);
+  await bx('setSpeed(4)');
+  await bx('setPlaying(true)');
+  {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 30000) {
+      const off = (await bx('transport()')).offsetMs;
+      if (off >= 20000) break;
+      try { await send('Page.captureScreenshot', { format: 'png' }); } catch { /* pump */ }
+      await sleep(100);
+    }
+  }
+  await bx('setPlaying(false)');
+  const playedOff = (await bx('transport()')).offsetMs;
+  const playedDump = await dumpStr();
+  await bx(`foldTo(1, ${Math.floor(playedOff)})`, true);
+  const seekedDump = await dumpStr();
+  report('M8', 'played fold == seeked fold at same offset', playedDump === seekedDump,
+    `offset ${Math.round(playedOff)}ms, dumps ${playedDump === seekedDump ? 'identical' : 'DIVERGE'}`);
+  await bx('setSpeed(1)');
+
+  // M9 — transport controls land in defined states
+  const off1 = (await bx('transport()')).offsetMs;
+  await sleep(700);
+  const off2 = (await bx('transport()')).offsetMs;
+  report('M9a', 'pause freezes the fold offset', off1 === off2, `offset ${off1} held over 700ms`);
+  await bx('skipToSettlement()', true);
+  await sleep(400);
+  const snap9 = await bx('snapshot()');
+  report('M9b', 'skip-to-settlement lands at the bell', snap9.closed === true && snap9.winning_tile !== null && (await bx('phase()')) === 'settlement',
+    `closed=${snap9.closed}, winner tile=${snap9.winning_tile}, phase=${await bx('phase()')}`);
+  const settleDump = await dumpStr();
+  await bx('capSeek("round-ordinary-2", 3000)', true);
+  const backDump = await dumpStr();
+  const backSnap = await bx('snapshot()');
+  report('M9c', 'scrub-back restores the earlier fold exactly', backSnap.closed === false && backDump !== settleDump && backDump === (await (async () => { await bx('foldTo(1, 3000)', true); return dumpStr(); })()),
+    'closed=false again, dump stable across refolds');
+
+  // M10 — resize/orientation mid-selection
+  await bx('capSeek("round-ordinary-2", 14000)', true);
+  await sleep(800);
+  const idR = await evalJs('Object.keys(window.__bazaar.snapshot().homes).find((id) => window.__bazaar.snapshot().homes[id].tile >= 0)');
+  await bx(`selectKeeper("${idR}")`);
+  await sleep(1200);
+  const fitP = (await cam()).fitDistance;
+  await send('Emulation.setDeviceMetricsOverride', { width: 960, height: 540, deviceScaleFactor: 1.5, mobile: true });
+  await evalJs('window.dispatchEvent(new Event("resize"))');
+  await sleep(1200);
+  const c10 = await cam();
+  report('M10', 'rotation keeps selection + sane framing', (await sel()) === idR && Math.abs(c10.fitDistance - fitP) > 1 && c10.focusId === idR,
+    `fit ${fitP.toFixed(1)} -> ${c10.fitDistance.toFixed(1)}, selection kept`);
+  await shot('mech-m10-landscape.png');
+  await send('Emulation.setDeviceMetricsOverride', { width: 540, height: 960, deviceScaleFactor: 1.5, mobile: true });
+  await evalJs('window.dispatchEvent(new Event("resize"))');
+  await sleep(800);
+
+  // M11 — visibility: hidden freezes, visible resumes (simulated
+  // visibility state — the headless shell has no real tab switch;
+  // the handler path itself is what is exercised. Frames are
+  // pumped throughout: on a real screen rAF flows whenever the
+  // tab is visible, so the freeze must come from the transport's
+  // state, never from a starved frame loop)
+  async function pumpWait(ms) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      try { await send('Page.captureScreenshot', { format: 'png' }); } catch { /* pump */ }
+      await sleep(80);
+    }
+  }
+  await bx('foldTo(0, 4000)', true);
+  await bx('setPlaying(true)');
+  await pumpWait(600);
+  await evalJs(`(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    return true;
+  })()`);
+  await pumpWait(300);
+  const offH1 = (await bx('transport()')).offsetMs;
+  await pumpWait(700);
+  const offH2 = (await bx('transport()')).offsetMs;
+  await evalJs(`(() => {
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    return true;
+  })()`);
+  await pumpWait(700);
+  const offV = (await bx('transport()')).offsetMs;
+  report('M11', 'tab-hidden freezes, return resumes from the fold', offH1 === offH2 && offV > offH2,
+    `frozen at ${offH1} while hidden, resumed to ${offV}`);
+  await bx('setPlaying(false)');
+
+  // M12 — governor stage 2: every mechanism still works
+  await bx('setGov(2)');
+  await sleep(900);
+  const stage = (await bx('interaction()')).govStage;
+  await shot('mech-m12-stage2.png');
+  let m12tap = false;
+  let m12sel = null;
+  {
+    await bx('capSeek("round-ordinary-1", 14000)', true);
+    // isolate the claim under test (a tap on a standing keeper at
+    // stage 2): close the card M10 left open — a tap that lands on
+    // the card is the card's gesture — and let the camera come
+    // home so positions are still
+    await bx('selectKeeper(null)');
+    await bx('resetView()');
+    const p12b = await stablePos(tapId);
+    if (p12b) { await tap(p12b.x, p12b.y); await sleep(500); m12sel = await sel(); m12tap = m12sel === tapId; }
+  }
+  await bx('skipToSettlement()', true);
+  const snap12 = await bx('snapshot()');
+  report('M12', 'stage-2 governor: tap + transport intact', stage === 2 && m12tap && snap12.closed === true,
+    `stage=${stage}, figure-tap selected=${m12sel}, skip settled=${snap12.closed}`);
+  await bx('setGov(null)');
+
+  // M13 — seek out of a live caravan: effects die, fold is dawn's
+  await bx('capSeek("round-motherlode", Number.MAX_SAFE_INTEGER)', true);
+  {
+    const t0 = Date.now();
+    let car = false;
+    while (Date.now() - t0 < 30000) {
+      car = (await bx('interaction()')).caravan;
+      if (car) break;
+      try { await send('Page.captureScreenshot', { format: 'png' }); } catch { /* pump */ }
+      await sleep(120);
+    }
+    log('caravan live before interrupt:', car);
+  }
+  await sleep(600);
+  await bx('foldTo(4, 200)', true);
+  await sleep(400);
+  const carAfter = (await bx('interaction()')).caravan;
+  const dawnDump = await dumpStr();
+  await bx('capSeek("round-motherlode", 200)', true);
+  const dawnDump2 = await dumpStr();
+  report('M13', 'seek mid-caravan: caravan gone, fold is dawn', carAfter === false && dawnDump === dawnDump2,
+    `caravan=${carAfter}, dawn dumps ${dawnDump === dawnDump2 ? 'identical' : 'DIVERGE'}`);
+
+  // --- texture close framing: focus the champion's stall, then
+  // wheel-zoom the way a player would — one stall, near camera,
+  // wood grain / fabric weave / paving stones individually readable
+  await bx('closeProfile()');
+  await bx('setGov(null)');
+  await bx('capSeek("round-motherlode", Number.MAX_SAFE_INTEGER)', true);
+  await sleep(600);
+  const champId = await evalJs(`(() => {
+    const homes = window.__bazaar.snapshot().homes;
+    const layout = window.__bazaar.town().layout;
+    let best = null, bestSlot = 99;
+    for (const [id, h] of Object.entries(homes)) {
+      if (h.tile >= 0 && layout[h.tile].slot < bestSlot) { bestSlot = layout[h.tile].slot; best = id; }
+    }
+    return best;
+  })()`);
+  await bx(`focusOnly("${champId}")`);
+  {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 3500) {
+      try { await send('Page.captureScreenshot', { format: 'png' }); } catch { /* pump */ }
+      await sleep(90);
+    }
+  }
+  const champPos = await bx(`keeperScreenPos("${champId}")`);
+  if (champPos) {
+    for (let i = 0; i < 3; i++) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(champPos.x), y: Math.round(champPos.y), deltaX: 0, deltaY: -260 });
+      await sleep(120);
+    }
+    const t0 = Date.now();
+    while (Date.now() - t0 < 3000) {
+      try { await send('Page.captureScreenshot', { format: 'png' }); } catch { /* pump */ }
+      await sleep(90);
+    }
+  }
+  await shot('14-closeup-detail.png');
+  await bx('resetView()');
+
+  const fails = results.filter((r) => !r.pass);
+  log(`MECH MATRIX: ${results.length - fails.length}/${results.length} PASS` + (fails.length ? ' — FAILING: ' + fails.map((f) => f.id).join(', ') : ''));
+  writeFileSync(join(SHOTS, 'mech-results.json'), JSON.stringify(results, null, 1));
 }
 
 ws.close();

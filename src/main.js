@@ -85,6 +85,9 @@ function fingerprintGrid(perTile) {
 let garlandTiles = new Set(); // stalls whose holder took the last closed day
 
 function refreshStalls() {
+  // earned placement: the town plan deals pitches to slots by the
+  // holder's lifetime record (layout.js) — champions' row first
+  const lay = town.layout();
   const list = [];
   for (let t = 0; t < 25; t++) {
     list.push({
@@ -93,7 +96,8 @@ function refreshStalls() {
       tier: town.tierOf(t),
       dark: town.isDark(t),
       garland: garlandTiles.has(t),
-      golden: t === festivalTile
+      golden: t === festivalTile,
+      slot: lay[t].slot
     });
   }
   scene.refreshStalls(list);
@@ -277,10 +281,19 @@ function renderGazette() {
     }
     return false;
   });
+  // a gazette mention is a door: lines naming a keeper carry their
+  // id, and the panel's one selection mechanism does the rest
+  const lineHtml = (l, cls) => {
+    let hit = null;
+    for (const r of recordsById.values()) {
+      if (l.text.indexOf(r.handle + '.skr') !== -1) { hit = r.id; break; }
+    }
+    return '<div class="gz-line ' + cls + '"' + (hit ? ' data-miner="' + esc(hit) + '"' : '') + '>' + esc(l.text) + '</div>';
+  };
   if (regLines.length) {
     html += '<div class="p-sec">Your regulars</div>';
     for (const l of regLines.slice(-4).reverse()) {
-      html += '<div class="gz-line reg"><span class="gz-day">Day ' + l.day + '</span>' + esc(l.text) + '</div>';
+      html += '<div class="gz-wrap"><span class="gz-day">Day ' + l.day + '</span>' + lineHtml(l, 'reg') + '</div>';
     }
   }
   if (!lines.length) {
@@ -292,7 +305,7 @@ function renderGazette() {
         lastDay = l.day;
         html += '<div class="p-sec">Day ' + l.day + ' — round ' + l.round + '</div>';
       }
-      html += '<div class="gz-line' + (l.kind === 'motherlode' ? ' gold' : '') + '">' + esc(l.text) + '</div>';
+      html += lineHtml(l, l.kind === 'motherlode' ? 'gold' : '');
     }
   }
   html += '<div class="p-fine">Every line is derived from the market&rsquo;s event fold and recount-checked — the gazette prints no rumours.</div>';
@@ -425,6 +438,7 @@ function updateFacts() {
   const keepersIn = (state.tiles || []).reduce((sum, t) => sum + (t.miner_count || 0), 0);
   const sol = state.total_deployed_lamports / 1e9;
   scene.setCrowdDensity(6 + keepersIn * 0.9 + Math.min(22, sol * 30));
+  updateTransport();
 }
 
 function showBanner(text) {
@@ -492,84 +506,221 @@ function handleEvent(ev) {
     if (!panelEl.hidden) renderPanel();
 }
 
-async function playRound(name) {
-  const gen = capGeneration;
-  const { events } = await loadFixtureRound(fetchJson, name);
-  state = createRoundState();
-  const player = new EventPlayer(events);
-  regularBeaconed.clear();
+// ---------------- day transport (the playback state machine) ----
+// One driver owns the day: an EventPlayer for the current round, a
+// dwell state for dusk/night, and the transport controls (play /
+// pause / speed / scrub / skip-to-settlement). Every path — the
+// unattended loop, a scrub, a skip — lands in a DEFINED state, and
+// every position in the day is produced by the same fold
+// (foldTo), so a seeked town and a played town at the same event
+// offset are identical by construction, and the mechanisms matrix
+// proves it (M8/M9 in the delivery report).
+// Capture mode is known from the URL alone, and the transport
+// needs it: in cap mode the driver loop still runs (one code path
+// for playback, always), but nothing plays unless the rig asks —
+// deterministic stills are preserved because a fold leaves the
+// transport paused.
+const CAP_MODE_EARLY = new URLSearchParams(location.search).has('cap');
+const transport = { playing: !CAP_MODE_EARLY, speed: 1, scrubbing: false };
+let dayIdx = 0;
+let dayPlayer = null;
+let dayEvents = null;
+let dwell = null; // { phase: 'dusk'|'night', remainingMs }
+let loadToken = 0;
 
-  scene.setPhase('dawn');
+const tpPlayEl = document.getElementById('tp-play');
+const tpSpeedEl = document.getElementById('tp-speed');
+const tpScrubEl = document.getElementById('tp-scrub');
+const tpLabelEl = document.getElementById('tp-label');
 
-  player.onEvent(handleEvent);
-  player.play();
-  await new Promise((resolve) => {
-    const step = (now) => {
-      if (gen !== capGeneration) { resolve(); return; }
-      player.tick(now);
-      if (player.finished) resolve();
-      else requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  });
-  if (gen !== capGeneration) return;
-
-  // dusk, then the night market beat, then the next dawn
-  scene.setPhase('dusk');
-  updateFacts();
-  await wait(4200);
-  if (gen !== capGeneration) return;
-  hideBanner();
-  scene.setPhase('night');
-  updateFacts();
-  await wait(3400);
+function updateTransport() {
+  tpPlayEl.textContent = transport.playing ? '❚❚' : '▶';
+  tpPlayEl.setAttribute('aria-label', transport.playing ? 'Pause the day' : 'Play the day');
+  tpSpeedEl.textContent = transport.speed + '×';
+  tpLabelEl.textContent = 'Day ' + Math.max(1, town.day()) + ' · ' + (PHASE_LABEL[scene.phase()] || 'Dawn');
+  if (dayPlayer && !transport.scrubbing && dayPlayer.durationMs > 0) {
+    tpScrubEl.value = String(Math.round((dayPlayer.offsetMs / dayPlayer.durationMs) * 1000));
+  }
 }
 
-// Capture driver: fold every earlier day in full, then seek the
-// target day to an exact event-time offset — the deterministic way
-// to stand the town at a chosen moment. Phases the handlers set
-// (dawn at open, settlement at close) arrive through the same fold,
-// so nothing here invents state; dusk/night stills use setPhase,
-// the same disclosed cosmetic step the rig always used.
-async function capSeek(name, offsetMs) {
+function foldEvents(events, offsetMs) {
+  state = createRoundState();
+  regularBeaconed.clear();
+  const p = new EventPlayer(events);
+  p.onEvent(handleEvent);
+  p.setSpeed(transport.speed);
+  p.seek(offsetMs);
+  return p;
+}
+
+// Fold the market from scratch to (day, offset) — THE seek path,
+// shared by the capture rig and every transport control.
+async function foldTo(idx, offsetMs) {
+  const token = ++loadToken;
   capGeneration++;
-  const idx = ROUND_ORDER.indexOf(name);
-  if (idx < 0) throw new Error('unknown round ' + name);
-  // a seek is a fresh fold of the whole market history — reset the
-  // town memory and the day ornaments so replays never double-count
   town = createTownTracker();
   dayWinners = new Set();
   garlandTiles = new Set();
   festivalTile = -1;
   gazetteSeen = 0;
+  dwell = null;
+  scene.resetEffects();
   scene.setPhase('dawn');
-  for (let i = 0; i <= idx; i++) {
+  for (let i = 0; i < idx; i++) {
     const { events } = await loadFixtureRound(fetchJson, ROUND_ORDER[i]);
-    state = createRoundState();
-    regularBeaconed.clear();
-    const p = new EventPlayer(events);
-    p.onEvent(handleEvent);
-    p.seek(i === idx ? offsetMs : Number.MAX_SAFE_INTEGER);
+    if (token !== loadToken) return;
+    foldEvents(events, Number.MAX_SAFE_INTEGER);
   }
+  const { events } = await loadFixtureRound(fetchJson, ROUND_ORDER[idx]);
+  if (token !== loadToken) return;
+  dayIdx = idx;
+  dayEvents = events;
+  dayPlayer = foldEvents(events, offsetMs);
   updateFacts();
+  updateTransport();
+}
+
+// Open a day INSIDE the running history (the unattended path —
+// the town's memory carries across days; nothing resets but the
+// round state and the player).
+async function startDay(idx) {
+  const token = ++loadToken;
+  const { events } = await loadFixtureRound(fetchJson, ROUND_ORDER[idx]);
+  if (token !== loadToken) return;
+  dayIdx = idx;
+  dayEvents = events;
+  dwell = null;
+  hideBanner();
+  scene.setPhase('dawn');
+  dayPlayer = foldEvents(events, 0);
+  if (transport.playing) dayPlayer.play();
+  updateFacts();
+  updateTransport();
+}
+
+function settlementOffsetMs() {
+  if (!dayEvents) return 0;
+  const close = dayEvents.find((e) => e.kind === 'round_close');
+  if (!close) return Number.MAX_SAFE_INTEGER;
+  const open = dayEvents.find((e) => e.kind === 'round_open');
+  return (close.t - (open ? open.t : 0)) + 1;
+}
+
+function setPlaying(on) {
+  transport.playing = !!on;
+  if (dayPlayer) {
+    if (transport.playing) dayPlayer.play();
+    else dayPlayer.pause();
+  }
+  updateTransport();
+}
+
+function skipToSettlement() {
+  return foldTo(dayIdx, settlementOffsetMs());
+}
+
+// the driver: one rAF loop; paused means frozen, at any speed, in
+// any phase, mid-eruption or mid-caravan — effects are scene-side
+// and cosmetic; the fold only ever moves through this loop
+let driveLast = null;
+function drive(now) {
+  requestAnimationFrame(drive);
+  if (driveLast === null) driveLast = now;
+  const dtMs = now - driveLast;
+  driveLast = now;
+  if (!transport.playing || transport.scrubbing) return;
+  if (dwell) {
+    dwell.remainingMs -= dtMs;
+    if (dwell.remainingMs <= 0) {
+      const was = dwell.phase;
+      dwell = null;
+      if (was === 'dusk') {
+        hideBanner();
+        scene.setPhase('night');
+        updateFacts();
+        dwell = { phase: 'night', remainingMs: 3400 / transport.speed };
+      } else {
+        startDay((dayIdx + 1) % ROUND_ORDER.length);
+      }
+    }
+    return;
+  }
+  if (dayPlayer) {
+    // keep the player's own switch in step with the transport's —
+    // a fold leaves the player paused; pressing play (or a
+    // visibility return) must move the fold, not just the flag
+    if (!dayPlayer.playing) dayPlayer.play();
+    dayPlayer.tick(now);
+    if (dayPlayer.finished) {
+      scene.setPhase('dusk');
+      updateFacts();
+      dwell = { phase: 'dusk', remainingMs: 2600 / transport.speed };
+    }
+  }
+  updateTransport();
+}
+
+tpPlayEl.addEventListener('click', () => setPlaying(!transport.playing));
+tpSpeedEl.addEventListener('click', () => {
+  transport.speed = transport.speed === 1 ? 2 : transport.speed === 2 ? 4 : 1;
+  if (dayPlayer) dayPlayer.setSpeed(transport.speed);
+  updateTransport();
+});
+document.getElementById('tp-settle').addEventListener('click', () => skipToSettlement());
+tpScrubEl.addEventListener('pointerdown', () => { transport.scrubbing = true; });
+tpScrubEl.addEventListener('pointerup', () => { transport.scrubbing = false; });
+tpScrubEl.addEventListener('input', () => {
+  if (!dayPlayer || !(dayPlayer.durationMs > 0)) return;
+  // scrubbing pauses playback into a defined state; play resumes
+  setPlaying(false);
+  foldTo(dayIdx, (Number(tpScrubEl.value) / 1000) * dayPlayer.durationMs);
+});
+
+// visibility: hidden freezes the world where it stands; return
+// rebuilds instantly from the fold (the fold never moved) and
+// resumes exactly the state it left — Seeker lifecycle discipline
+let resumeOnVisible = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    resumeOnVisible = transport.playing;
+    // the transport itself pauses — not just the player — so the
+    // fold is frozen by state, not by the browser's rAF policy
+    // (rAF stopping in a hidden tab is the usual case, but a state
+    // machine must not depend on it)
+    transport.playing = false;
+    if (dayPlayer) dayPlayer.pause();
+    scene.stop();
+  } else {
+    scene.resize();
+    scene.start();
+    if (resumeOnVisible) { transport.playing = true; if (dayPlayer) dayPlayer.play(); }
+    updateTransport();
+  }
+});
+
+// Capture driver compatibility: fold every earlier day in full,
+// then seek the target day to an exact event-time offset.
+async function capSeek(name, offsetMs) {
+  const idx = ROUND_ORDER.indexOf(name);
+  if (idx < 0) throw new Error('unknown round ' + name);
+  await foldTo(idx, offsetMs);
 }
 
 updateBadges();
 scene.setRegulars(regulars.list());
 
-async function loop() {
-  while (true) {
-    for (const name of ROUND_ORDER) await playRound(name);
-  }
+// Capture mode (?cap): no ambient day starts; the capture rig
+// drives days explicitly so phase screenshots are deterministic.
+// The driver loop itself runs in BOTH modes — one playback code
+// path — but in cap mode the transport starts paused, so a fold
+// sits exactly where the rig put it until the rig presses play.
+const CAP_MODE = CAP_MODE_EARLY;
+if (CAP_MODE) {
+  document.getElementById('transport').hidden = true;
+} else {
+  startDay(0).catch((err) => { showBanner('The market is quiet — ' + err.message); });
 }
-
-// Capture mode (?cap): the ambient loop does not start; the capture
-// rig drives days explicitly through capPlay so phase screenshots are
-// deterministic. Normal visitors never see this path.
-const CAP_MODE = new URLSearchParams(location.search).has('cap');
-if (!CAP_MODE) {
-  loop().catch((err) => { showBanner('The market is quiet — ' + err.message); });
-}
+requestAnimationFrame(drive);
 
 // ---------------- verification hooks (the Quarry's __quarry pattern) --
 window.__bazaar = {
@@ -586,14 +737,30 @@ window.__bazaar = {
     homes: scene.snapshotHomes()
   }),
   openProfile, closeProfile, selectKeeper, switchTab, toggleRegular,
+  selectedId: () => openProfileId,
   regulars: () => ({ list: regulars.list(), persistent: regulars.isPersistent(), policy: REGULARS_POLICY.reportDepth }),
   setPhase: (p) => { scene.setPhase(p); updateFacts(); },
   phase: () => scene.phase(),
   interaction: () => scene.interactionState(),
   keeperScreenPos: (id) => scene.minerScreenPos(id),
   tagScreenPos: (id) => scene.tagScreenPos(id),
-  capPlay: (name) => playRound(name),
+  capPlay: (name) => { setPlaying(true); return startDay(Math.max(0, ROUND_ORDER.indexOf(name))); },
   capSeek: (name, offsetMs) => capSeek(name, offsetMs),
+  // transport + mechanism hooks (the hardening matrix drives these)
+  transport: () => ({
+    playing: transport.playing, speed: transport.speed, dayIdx,
+    offsetMs: dayPlayer ? dayPlayer.offsetMs : -1,
+    durationMs: dayPlayer ? dayPlayer.durationMs : -1,
+    dwell: dwell ? dwell.phase : null
+  }),
+  setPlaying: (on) => setPlaying(on),
+  setSpeed: (x) => { transport.speed = x; if (dayPlayer) dayPlayer.setSpeed(x); updateTransport(); },
+  skipToSettlement: () => skipToSettlement(),
+  foldTo: (idx, off) => foldTo(idx, off),
+  setGov: (n) => scene.setGovernorStage(n),
+  cam: () => scene.camState(),
+  focusOnly: (id) => { scene.focusMiner(id); },
+  resetView: () => { scene.resetView(); },
   // Independent-fold dump: a FRESH town tracker over the raw fixture
   // events (seq order, ROUND_ORDER) — compared line-for-line against
   // tools/recount.py, an independent implementation of the same rules.
