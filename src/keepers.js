@@ -148,7 +148,9 @@ export function createKeepers(deps) {
     addBox(figure, geom.head, mat(SKIN), 0, 0.255 * S, 0);
     addBox(figure, geom.band, mat(liv.helmet), 0, 0.285 * S, 0);
 
-    const tagName = (record.handle ? String(record.handle) : record.id) + '.skr';
+    const tagName = record.skr
+      ? (record.handle ? String(record.handle) : record.id) + '.skr'
+      : (record.handle ? String(record.handle) : record.id);
     const tagTexN = tagTexture(tagName, false);
     const tagTexS = tagTexture(tagName, true);
     const tag = new THREE.Sprite(new THREE.SpriteMaterial({

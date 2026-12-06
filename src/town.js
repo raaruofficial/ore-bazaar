@@ -18,14 +18,33 @@ import { computeLayout } from './layout.js';
 
 export const TIER_NAMES = ['Lean-to', 'Awning stall', 'Lantern stall', 'Shopfront'];
 
-// Stall tier from the holder's fixture lifetime record (miners.json
-// lifetime_deployed_lamports) — the keeper's real standing, worn by
-// the stall they hold. Thresholds in lamports.
+// Stall tier from the holder's lifetime record (miners.json
+// lifetime_deployed_lamports — the chain cumulative counter via
+// the census substrate). Thresholds in lamports of CHAIN lifetime
+// deployed, set against the v3 window's real spread (the five
+// houses sit at ~372 / ~1,863 / ~2,742 / ~43,687 / ~70,529 SOL).
 export function tierForLifetime(lifetimeLamports) {
-  if (lifetimeLamports >= 6500000000) return 3;
-  if (lifetimeLamports >= 4500000000) return 2;
-  if (lifetimeLamports >= 2500000000) return 1;
+  if (lifetimeLamports >= 10000000000000) return 3;
+  if (lifetimeLamports >= 1500000000000) return 2;
+  if (lifetimeLamports >= 250000000000) return 1;
   return 0;
+}
+
+// Display name: .skr holders carry their handle + suffix; census
+// wallets (skr: false) are their short address, exactly as the
+// record carries it — never a decorated invention.
+export function nameOf(rec) {
+  if (!rec) return '';
+  return rec.skr ? rec.handle + '.skr' : rec.handle;
+}
+
+// Multiplier display from integer milli (x22.35 -> 22350 -> "22.3"):
+// integer math only, so the JS fold and the Python recount format
+// the same string bit-for-bit.
+export function fmtMult(milli) {
+  const whole = Math.floor(milli / 1000);
+  const tenth = Math.floor((milli % 1000) / 100);
+  return whole + '.' + tenth;
 }
 
 // Compass name for a pitch, from its grid position. Rows run north
@@ -47,13 +66,33 @@ function blankKeeper() {
     wins: 0,
     days: new Set(),
     perTile: new Array(25).fill(0),
-    perDay: new Map(), // day -> { round, sol, deploys, tiles:Set, won, bestTile, bestTileSol }
+    perDay: new Map(), // day -> { round, sol, deploys, tiles:Set, won, bestTile, bestTileSol, went, deployed, returned, oreRaw, net, multMilli, preserved, missedOreRaw }
     winStreak: 0,
     bestWinStreak: 0,
     firstDay: null,
     lastDay: null,
     darkSince: null,      // first day of the current absence run (after having been active)
-    darkReported: false   // gazette already noted this absence run
+    darkReported: false,  // gazette already noted this absence run
+    // settlement tallies (v3 — the stall economy): ORE gained and
+    // SOL back are the estate's pro-rata model over the round's
+    // recorded pools; SOL in is recorded fact. Labels live in the
+    // profile fine print; the fold just keeps the numbers straight.
+    oreGainedRaw: 0,
+    solReturned: 0,
+    solGained: 0,         // sum of positive daily nets
+    solLost: 0,           // sum of |negative daily nets|
+    roundsSat: 0,
+    solPreserved: 0,      // sum of typical stakes kept on sat days
+    missedOreRaw: 0,      // modelled ORE unclaimed on sat days
+    bestMultMilli: 0
+  };
+}
+
+function blankDay(round) {
+  return {
+    round, sol: 0, deploys: 0, tiles: new Set(), won: false, bestTile: -1, bestTileSol: 0,
+    went: false, deployed: 0, returned: 0, oreRaw: 0, net: 0, multMilli: 0,
+    preserved: 0, missedOreRaw: 0
   };
 }
 
@@ -63,6 +102,21 @@ export function createTownTracker() {
   const records = new Map();       // id -> miners.json record (from round_open)
   const gazette = [];              // { day, round, kind, text }
   const contests = new Map();      // "a|b" -> { count, perTile:Map, reported3:false }
+  // Each keeper's current top rival, maintained incrementally as
+  // contest counts grow (counts only increase and the order —
+  // count desc, other-id asc — is total, so the incremental best
+  // is exact). A fresh scan per crossing was fine for fixture
+  // fields of eight winners; the census field puts ~150 winners
+  // on the pitch daily and the scan went quadratic.
+  const bestRival = new Map();     // id -> { id: otherId, count }
+  function noteContest(a, b, count) {
+    for (const [x, other] of [[a, b], [b, a]]) {
+      const cur = bestRival.get(x);
+      if (!cur || count > cur.count || (count === cur.count && other < cur.id)) {
+        bestRival.set(x, { id: other, count });
+      }
+    }
+  }
   let day = 0;
   let currentRound = null;
   let current = new Map();         // id -> { sol, tiles:Set, perTile:Map }
@@ -70,6 +124,14 @@ export function createTownTracker() {
   let lastWinningTile = null;
   let tileWinStreak = 0;
   let motherlodeByDay = new Map(); // day -> { tile, amount_ore_atomic }
+  let lastSettlement = null;       // { day, round, winTile, deltas:Map, sitters:Map } — the popup layer reads this
+
+  // Records may arrive ahead of the fold (miners.json preload) so
+  // gazette lines and sat-out tracking know every face in town,
+  // not only the current round's roster.
+  function addRecords(list) {
+    for (const m of list || []) if (m && m.id) records.set(m.id, m);
+  }
 
   function keeper(id) {
     let k = keepers.get(id);
@@ -106,7 +168,7 @@ export function createTownTracker() {
         k.lastDay = day;
         let d = k.perDay.get(day);
         if (!d) {
-          d = { round: ev.round, sol: 0, deploys: 0, tiles: new Set(), won: false, bestTile: -1, bestTileSol: 0 };
+          d = blankDay(ev.round);
           k.perDay.set(day, d);
         }
         d.sol += ev.amount_lamports;
@@ -153,7 +215,7 @@ export function createTownTracker() {
         const rec = champ ? records.get(champ) : null;
         if (champ && rec) {
           line('champion',
-            rec.handle + '.skr took ' + pitchName(winTile) + ' — ' +
+            nameOf(rec) + ' took ' + pitchName(winTile) + ' — ' +
             (champSol / 1e9).toFixed(4) + ' SOL on tile ' + winTile + '.');
         }
         // tile win streak
@@ -162,13 +224,20 @@ export function createTownTracker() {
         if (tileWinStreak >= 2) {
           line('tile-streak', 'Tile ' + winTile + ' has paid out ' + tileWinStreak + ' days running.');
         }
-        // keeper win streaks >= 2 (champion first, then id order)
+        // Keeper win streaks — editorially capped for the census
+        // field: with flat-spread books, most of the town stands
+        // on the winning tile most days, so "in the money 2 days
+        // running" describes ~everyone and prints no one. A streak
+        // line now takes a 3+ day run, and at most three print per
+        // day (longest runs first, then id order). The streak DATA
+        // is untouched — only the telling is rationed.
         const streakers = [];
-        for (const [id, k] of keepers) if (k.winStreak >= 2) streakers.push(id);
-        streakers.sort();
-        for (const id of streakers) {
+        for (const [id, k] of keepers) if (k.winStreak >= 3) streakers.push(id);
+        streakers.sort((a, b) =>
+          (keepers.get(b).winStreak - keepers.get(a).winStreak) || (a < b ? -1 : 1));
+        for (const id of streakers.slice(0, 3)) {
           const r = records.get(id);
-          if (r) line('streak', r.handle + '.skr is in the money ' + keepers.get(id).winStreak + ' days running.');
+          if (r) line('streak', nameOf(r) + ' is in the money ' + keepers.get(id).winStreak + ' days running.');
         }
         // rivalries: a rivalry is earned in the money, not in the
         // crowd — pairs who have BOTH stood on the winning pitch on
@@ -188,6 +257,7 @@ export function createTownTracker() {
             if (!c) { c = { count: 0, perTile: new Map(), reported: false }; contests.set(key, c); }
             c.count += 1;
             c.perTile.set(winTile, (c.perTile.get(winTile) || 0) + 1);
+            noteContest(a, b, c.count);
             if (c.count >= 2 && !c.reported) {
               c.reported = true;
               newRivalries.push({ a, b, count: c.count, perTile: c.perTile });
@@ -221,17 +291,24 @@ export function createTownTracker() {
           let topTile = -1, topN = -1;
           for (const [t, n] of r.perTile) if (n > topN) { topN = n; topTile = t; }
           line('rivalry',
-            ra.handle + '.skr and ' + rb.handle + '.skr keep landing in the money together — ' +
+            nameOf(ra) + ' and ' + nameOf(rb) + ' keep landing in the money together — ' +
             r.count + ' days shared on the winning pitch, most on tile ' + topTile + '.');
         }
-        // returns + dark stalls
+        // returns + dark stalls — HOLDERS only: the line claims a
+        // stall stood dark, and in the census field most of the
+        // 242 recorded wallets sit most days; a non-holder has no
+        // stall to darken. (The dark STALL state itself was always
+        // holder-based; the telling now matches it.)
+        const holdersNow = new Set();
+        for (let t = 0; t < 25; t++) { const h = holderOf(t); if (h) holdersNow.add(h); }
         for (const id of [...keepers.keys()].sort()) {
+          if (!holdersNow.has(id)) continue;
           const k = keepers.get(id);
           const activeToday = current.has(id);
           if (activeToday) {
             if (k.darkSince !== null && day - k.darkSince >= 2) {
               const r = records.get(id);
-              if (r) line('return', r.handle + '.skr is back at the plaza after ' + (day - k.darkSince) + ' dark days.');
+              if (r) line('return', nameOf(r) + ' is back at the plaza after ' + (day - k.darkSince) + ' dark days.');
             }
             k.darkSince = null;
             k.darkReported = false;
@@ -240,8 +317,98 @@ export function createTownTracker() {
             if (!k.darkReported) {
               k.darkReported = true;
               const r = records.get(id);
-              if (r) line('dark', r.handle + '.skr\u2019s stall stood dark today.');
+              if (r) line('dark', nameOf(r) + '\u2019s stall stood dark today.');
             }
+          }
+        }
+        break;
+      }
+      case 'settlement': {
+        // The stall pays out. Deltas arrive from the extract
+        // (estate pro-rata model over the round's recorded pools,
+        // largest-remainder exact — recounted in tools/recount.py);
+        // the fold applies them to each individual's record and
+        // writes the money lines of the gazette.
+        const winTile = ev.winning_tile;
+        let winTileTotal = 0;
+        for (const [, c] of current) winTileTotal += c.perTile.get(winTile) || 0;
+        const deltas = new Map();
+        let payday = null;   // { id, net, oreRaw }
+        let multBest = null; // { id, multMilli, deployed, returned }
+        for (const [id, triple] of Object.entries(ev.deltas || {})) {
+          const dep = triple[0], ret = triple[1], oreRaw = triple[2];
+          const k = keeper(id);
+          let d = k.perDay.get(day);
+          if (!d) { d = blankDay(ev.round); k.perDay.set(day, d); }
+          d.went = true;
+          d.deployed = dep;
+          d.returned = ret;
+          d.oreRaw = oreRaw;
+          d.net = ret - dep;
+          // BigInt: ret x 1000 overflows float53 at census scale;
+          // the recount is exact integer math and so is this
+          d.multMilli = dep > 0 ? Number((BigInt(ret) * 1000n) / BigInt(dep)) : 0;
+          k.oreGainedRaw += oreRaw;
+          k.solReturned += ret;
+          if (d.net > 0) k.solGained += d.net; else k.solLost += -d.net;
+          if (d.multMilli > k.bestMultMilli) k.bestMultMilli = d.multMilli;
+          deltas.set(id, { deployed: dep, returned: ret, oreRaw, net: d.net, multMilli: d.multMilli });
+          if (!payday || d.net > payday.net) payday = { id, net: d.net, oreRaw };
+          if (d.multMilli >= 2000 && (!multBest || d.multMilli > multBest.multMilli)) {
+            multBest = { id, multMilli: d.multMilli, deployed: dep, returned: ret };
+          }
+        }
+        // Sitters: cast faces (record.figure) who placed nothing
+        // today. Not going has a result: their SOL stayed in their
+        // pocket (preserved = their typical stake, the lower median
+        // of their prior traded days in this market) and the
+        // winning stall paid without them (missed ORE, MODELLED on
+        // that typical stake at the day's pro-rata rate).
+        const sitters = new Map();
+        let sitBest = null;
+        for (const [id, rec] of records) {
+          if (!rec.figure) continue;
+          if (deltas.has(id)) continue;
+          const k = keeper(id);
+          const prior = [];
+          for (const [dnum, dd] of k.perDay) if (dnum < day && dd.went) prior.push(dd.deployed);
+          prior.sort((a, b) => a - b);
+          const typical = prior.length ? prior[Math.floor((prior.length - 1) / 2)] : 0;
+          const missed = (typical > 0 && ev.ore_pool_raw > 0 && winTileTotal + typical > 0)
+            ? Number((BigInt(ev.ore_pool_raw) * BigInt(typical)) / BigInt(winTileTotal + typical)) : 0;
+          let d = k.perDay.get(day);
+          if (!d) { d = blankDay(ev.round); k.perDay.set(day, d); }
+          d.went = false;
+          d.preserved = typical;
+          d.missedOreRaw = missed;
+          k.roundsSat += 1;
+          k.solPreserved += typical;
+          k.missedOreRaw += missed;
+          sitters.set(id, { preserved: typical, missedOreRaw: missed });
+          if (!sitBest || missed > sitBest.missedOreRaw) sitBest = { id, missedOreRaw: missed, preserved: typical };
+        }
+        lastSettlement = { day, round: ev.round, winTile, deltas, sitters };
+        // ---- gazette: the money lines ----
+        if (payday && payday.net > 0) {
+          const r = records.get(payday.id);
+          if (r) line('payday',
+            nameOf(r) + ' banked +' + (payday.net / 1e9).toFixed(4) + ' SOL and ' +
+            (payday.oreRaw / 1e11).toFixed(2) + ' ORE at tile ' + winTile + '.');
+        }
+        if (multBest) {
+          const r = records.get(multBest.id);
+          if (r) line('multiplier',
+            nameOf(r) + ' turned ' + (multBest.deployed / 1e9).toFixed(4) + ' SOL into ' +
+            (multBest.returned / 1e9).toFixed(4) + ' at tile ' + winTile +
+            ' — ×' + fmtMult(multBest.multMilli) + ' on the day.');
+        }
+        if (sitBest && sitBest.missedOreRaw >= 5000000000) {
+          const r = records.get(sitBest.id);
+          if (r) {
+            const poolMult = winTileTotal > 0 ? Number((BigInt(ev.returned_pool_lamports) * 1000n) / BigInt(winTileTotal)) : 0;
+            line('sit-out',
+              nameOf(r) + ' sat the day out — tile ' + winTile + ' paid ×' + fmtMult(poolMult) +
+              ' and a modelled ' + (sitBest.missedOreRaw / 1e11).toFixed(2) + ' ORE went unclaimed.');
           }
         }
         break;
@@ -258,7 +425,7 @@ export function createTownTracker() {
         line('motherlode',
           'THE GOLDEN CARAVAN — ' + (ev.amount_ore_atomic / 1e11).toFixed(2) +
           ' ORE fell on tile ' + ev.tile + '.' +
-          (r ? ' ' + r.handle + '.skr takes the day of dreams.' : ''));
+          (r ? ' ' + nameOf(r) + ' takes the day of dreams.' : ''));
         break;
       }
       default:
@@ -266,14 +433,24 @@ export function createTownTracker() {
     }
   }
 
-  // Stall holder of a tile: the keeper with the most lifetime-in-loop
-  // SOL on it (ties: lower id). Null before any deploy lands there.
+  // Stall holder of a tile: the keeper who DOMINATES it — the
+  // greatest EXCESS on the tile (their SOL there minus their own
+  // flat baseline, total/25). Raw most-deployed is captured by the
+  // biggest flat spreader on every tile at once — a book that
+  // leans nowhere keeps no stall. Ties: more SOL on the tile,
+  // then lower id. One keeper may hold several pitches (a house).
+  // Null before any deploy lands there.
   function holderOf(tile) {
     const ts = tileSol.get(tile);
     if (!ts) return null;
-    let best = null, bestSol = -1;
+    let best = null, bestScore = -Infinity, bestSol = -1;
     for (const [id, s] of ts) {
-      if (s > bestSol || (s === bestSol && best !== null && id < best)) { best = id; bestSol = s; }
+      const k = keepers.get(id);
+      const score = s - (k ? k.sol : 0) / 25;
+      if (score > bestScore ||
+          (score === bestScore && (s > bestSol || (s === bestSol && best !== null && id < best)))) {
+        best = id; bestScore = score; bestSol = s;
+      }
     }
     return best;
   }
@@ -292,7 +469,11 @@ export function createTownTracker() {
     if (!h || daysClosed === 0) return false;
     const k = keepers.get(h);
     if (!k || k.days.size < 2) return false;
-    return !k.perDay.has(daysClosed) && currentRoundClosed();
+    // absent = placed nothing on the last closed day (a sat-out
+    // day entry with went:false counts as absent — they were in
+    // town, but their stall never traded)
+    const d = k.perDay.get(daysClosed);
+    return (!d || !d.went) && currentRoundClosed();
   }
   function currentRoundClosed() {
     // dark is judged on the last CLOSED day, not the day in play
@@ -300,16 +481,8 @@ export function createTownTracker() {
   }
 
   function topRival(id) {
-    let best = null;
-    for (const [key, c] of contests) {
-      const [a, b] = key.split('|');
-      if (a !== id && b !== id) continue;
-      const other = a === id ? b : a;
-      if (!best || c.count > best.count || (c.count === best.count && other < best.id)) {
-        best = { id: other, count: c.count };
-      }
-    }
-    return best && best.count >= 2 ? best : null;
+    const b = bestRival.get(id);
+    return b && b.count >= 2 ? { id: b.id, count: b.count } : null;
   }
 
   // The merchant report's view of one keeper. Pure read.
@@ -324,10 +497,36 @@ export function createTownTracker() {
       for (const [d, v] of [...k.perDay.entries()].sort((a, b) => a[0] - b[0])) {
         days.push({
           day: d, round: v.round, sol: v.sol, deploys: v.deploys,
-          tiles: v.tiles.size, won: v.won, bestTile: v.bestTile
+          tiles: v.tiles.size, won: v.won, bestTile: v.bestTile,
+          went: v.went, deployed: v.deployed, returned: v.returned,
+          oreRaw: v.oreRaw, net: v.net, multMilli: v.multMilli,
+          preserved: v.preserved, missedOreRaw: v.missedOreRaw
         });
       }
     }
+    // rounds worked per stall: days traded on each tile, top 3
+    const stallsWorked = [];
+    if (k) {
+      const counts = new Array(25).fill(0);
+      for (const [, v] of k.perDay) {
+        if (!v.went) continue;
+        for (const t of v.tiles) counts[t] += 1;
+      }
+      const idx = [...Array(25).keys()].sort((a, b) => (counts[b] - counts[a]) || (a - b));
+      for (const t of idx) {
+        if (counts[t] > 0 && stallsWorked.length < 3) stallsWorked.push({ tile: t, rounds: counts[t] });
+      }
+    }
+    const totals = {
+      oreGainedRaw: k ? k.oreGainedRaw : 0,
+      solReturned: k ? k.solReturned : 0,
+      solGained: k ? k.solGained : 0,
+      solLost: k ? k.solLost : 0,
+      roundsSat: k ? k.roundsSat : 0,
+      solPreserved: k ? k.solPreserved : 0,
+      missedOreRaw: k ? k.missedOreRaw : 0,
+      bestMultMilli: k ? k.bestMultMilli : 0
+    };
     const bestTiles = [];
     if (k) {
       const idx = [...Array(25).keys()].sort((a, b) => (k.perTile[b] - k.perTile[a]) || (a - b));
@@ -349,6 +548,8 @@ export function createTownTracker() {
       bestWinStreak: k ? k.bestWinStreak : 0,
       days,
       bestTiles,
+      totals,
+      stallsWorked,
       rival: topRival(id),
       homeTile: topTile,
       holdsHome: topTile >= 0 && holderOf(topTile) === id,
@@ -381,7 +582,8 @@ export function createTownTracker() {
         perTile: v.perTile, topTile: v.topTile,
         winStreak: v.winStreak, bestWinStreak: v.bestWinStreak,
         days: v.days, bestTiles: v.bestTiles, rival: v.rival,
-        homeTile: v.homeTile, holdsHome: v.holdsHome
+        homeTile: v.homeTile, holdsHome: v.holdsHome,
+        totals: v.totals, stallsWorked: v.stallsWorked
       };
     }
     const stalls = [];
@@ -397,7 +599,8 @@ export function createTownTracker() {
   }
 
   return {
-    apply, view, holderOf, tierOf, isDark, dump, layout,
+    apply, view, holderOf, tierOf, isDark, dump, layout, addRecords,
+    lastSettlement: () => lastSettlement,
     gazette: () => gazette.slice(),
     day: () => day,
     round: () => currentRound,

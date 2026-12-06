@@ -5,6 +5,7 @@ import { createKeepers, liveryFor } from './keepers.js';
 import { createCrowd } from './crowd.js';
 import { buildStall, setStallDark, setStallGarland, setStallLampIntensity } from './stalls.js';
 import { SLOT_TABLE, districtOf } from './layout.js';
+import { computePaths } from './paths.js';
 import { tex } from './textures.js';
 import { PAL } from './palette.js';
 import { mulberry32 } from './feed.js';
@@ -51,15 +52,24 @@ function stallAnchor(tile) {
 }
 
 function gatePoint(i, n) {
-  // two files waiting along the main street — a market queue, not
-  // a blob: spaced, staggered, clear of the stall fronts
+  // The cast waits in town: two files along the main street for
+  // the first twenty, then a loose arc across the ring road's
+  // south rim — sitters idle in the street and plaza, in plain
+  // sight (v3: not going to a stall is a visible state, and a
+  // 40-figure cast no longer fits the street alone).
   const file = i % 2;
   const row = Math.floor(i / 2);
-  return {
-    x: (file ? 1.55 : -1.55) + ((i * 13) % 3 - 1) * 0.06,
-    y: GROUND_Y,
-    z: 16.4 - row * 0.82
-  };
+  if (row < 10) {
+    return {
+      x: (file ? 1.55 : -1.55) + ((i * 13) % 3 - 1) * 0.06,
+      y: GROUND_Y,
+      z: 16.4 - row * 0.82
+    };
+  }
+  const k = i - 20;
+  const mid = (Math.max(0, n - 20) - 1) / 2;
+  const a = (k - mid) * 0.085;
+  return { x: Math.sin(a) * 8.8, y: GROUND_Y, z: Math.cos(a) * 8.8 };
 }
 
 const PHASES = {
@@ -411,6 +421,38 @@ export function createScene(canvas) {
   }
   for (let t = 0; t < 25; t++) placePad(t);
 
+  // ---------------- connected ground (v3) ----------------
+  // Every stall's front joins the town's circulation by a dirt
+  // apron DERIVED from its slot (paths.js — one layout source:
+  // the same placement table that positions the stall positions
+  // its path). No stall stands on bare grass; no pad floats.
+  const pathGroup = new THREE.Group();
+  scene.add(pathGroup);
+  const pathMeshes = new Array(25).fill(null);
+  const pathMat = new THREE.MeshStandardMaterial({
+    map: tex('dirt', 1, 2), color: PAL.dirtPath, roughness: 1,
+    polygonOffset: true, polygonOffsetFactor: -1
+  });
+  function layoutEntry(tile) {
+    const p = placement[tile];
+    return { tile, slot: p.slot, x: p.x, z: p.z, faceDeg: (p.faceRad * 180) / Math.PI };
+  }
+  function placePathStrip(tile) {
+    const [info] = computePaths([layoutEntry(tile)]);
+    const old = pathMeshes[tile];
+    if (old) { pathGroup.remove(old); old.geometry.dispose(); }
+    const geo = new THREE.PlaneGeometry(1.6, info.len);
+    geo.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, pathMat);
+    mesh.position.set(info.cx, 0.03, info.cz);
+    mesh.rotation.y = info.rotY;
+    mesh.receiveShadow = true;
+    pathGroup.add(mesh);
+    pathMeshes[tile] = mesh;
+    return info;
+  }
+  for (let t = 0; t < 25; t++) placePathStrip(t);
+
   // ---------------- stalls ----------------
   const stallGroups = new Array(25).fill(null);
   const stallState = new Array(25).fill(null).map(() => ({
@@ -422,9 +464,9 @@ export function createScene(canvas) {
     // Kit geometry and textured materials are CACHED and shared
     // across stalls (stalls.js) — disposing them would break every
     // other stall. Only the per-stall canvas work (awning stripes,
-    // painted signs) is truly owned by one stall.
+    // painted signs, medallions) is truly owned by one stall.
     g.traverse((o) => {
-      if (o.isMesh) {
+      if (o.isMesh || o.isSprite) {
         const m = o.material;
         if (m && m.map && m.map.isCanvasTexture) { m.map.dispose(); m.dispose(); }
       }
@@ -471,6 +513,7 @@ export function createScene(canvas) {
         setPlacement(s.tile, s.slot);
         placePad(s.tile);
         placeStack(s.tile);
+        placePathStrip(s.tile);
         if (stallGroups[s.tile]) {
           const a = stallAnchor(s.tile);
           stallGroups[s.tile].position.set(a.x, 0.07, a.z);
@@ -490,7 +533,10 @@ export function createScene(canvas) {
           tier: s.tier || 0,
           livery: liv,
           handle: rec ? rec.handle : null,
+          skr: rec ? !!rec.skr : false,
+          tile: s.tile,
           golden: !!s.golden,
+          dark: !!s.dark,
           district: districtOf(SLOT_TABLE[st.slot >= 0 ? st.slot : s.tile])
         });
         const a = stallAnchor(s.tile);
@@ -584,6 +630,7 @@ export function createScene(canvas) {
     switch (ev.kind) {
       case 'round_open': {
         keepers.onRoundReset();
+        clearStallWin();
         tileLamports.fill(0);
         totalLamports = 0;
         for (const s of stacks) { s.lamports = 0; }
@@ -631,6 +678,44 @@ export function createScene(canvas) {
     }
   }
 
+  // ---------------- win glow (v3) ----------------
+  // At settlement the winning stall's MARKING lights up — sign
+  // emissive + medallion swell — in step with the payout popups,
+  // so the eye lands on the right stall before the chips rise.
+  let winGlow = null; // { tile, t }
+  function setStallWin(tile) {
+    clearStallWin();
+    winGlow = { tile, t: 0 };
+  }
+  function clearStallWin() {
+    if (!winGlow) return;
+    const g = stallGroups[winGlow.tile];
+    const mk = g && g.userData ? g.userData.marking : null;
+    if (mk) {
+      mk.signMat.emissiveIntensity = 0;
+      mk.medallion.scale.set(mk.baseMedallionScale, mk.baseMedallionScale, 1);
+      mk.medallionMat.color.setRGB(1, 1, 1);
+    }
+    winGlow = null;
+  }
+  function updateWinGlow(dt) {
+    if (!winGlow) return;
+    winGlow.t += dt;
+    const DUR = 3.4;
+    const f = winGlow.t / DUR;
+    if (f >= 1) { clearStallWin(); return; }
+    const g = stallGroups[winGlow.tile];
+    const mk = g && g.userData ? g.userData.marking : null;
+    if (!mk) return;
+    const env = Math.pow(1 - f, 1.4);
+    const pulse = 0.78 + 0.22 * Math.sin(winGlow.t * 14);
+    mk.signMat.emissiveIntensity = 1.6 * env * pulse;
+    const s = mk.baseMedallionScale * (1 + 0.38 * env * pulse);
+    mk.medallion.scale.set(s, s, 1);
+    const bright = 1 + 0.7 * env;
+    mk.medallionMat.color.setRGB(bright, bright, bright);
+  }
+
   function resetEffects() {
     caravanT = -1;
     caravan.visible = false;
@@ -638,6 +723,7 @@ export function createScene(canvas) {
     pulse.visible = false;
     bellT = 99;
     bellPivot.rotation.x = 0;
+    clearStallWin();
     fx.clear();
   }
 
@@ -979,6 +1065,7 @@ export function createScene(canvas) {
     keepers.update(dt);
     crowd.update(dt);
     fx.update(dt);
+    updateWinGlow(dt);
 
     // camera ease (exponential damping — overshoot impossible)
     const ck = 1 - Math.exp(-dt * 5.5);
@@ -1037,6 +1124,65 @@ export function createScene(canvas) {
     keepers.setKeepers(records || []);
   }
 
+  // Screen position of an arbitrary world point (viewport px) —
+  // the popup layer's projector.
+  function worldScreenPos(v) {
+    if (!v) return null;
+    projectedV.copy(v).project(camera);
+    if (projectedV.z > 1) return null;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: rect.left + (projectedV.x * 0.5 + 0.5) * rect.width,
+      y: rect.top + (-projectedV.y * 0.5 + 0.5) * rect.height
+    };
+  }
+
+  // World position above a stall's medallion (the stall chip's
+  // anchor): the medallion's own world position, lifted a touch.
+  function stallChipPos(tile) {
+    const g = stallGroups[tile];
+    const mk = g && g.userData ? g.userData.marking : null;
+    if (!mk) return null;
+    const v = new THREE.Vector3();
+    mk.medallion.getWorldPosition(v);
+    v.y += 0.55;
+    return v;
+  }
+
+  // Connected-ground proof: recompute every stall's apron from
+  // the live placement and count the fronts that reach town
+  // circulation (paths.js is the one layout source).
+  function pathsCheck() {
+    const layout = [];
+    for (let t = 0; t < 25; t++) layout.push(layoutEntry(t));
+    const paths = computePaths(layout);
+    return {
+      connected: paths.filter((p) => p.connected).length,
+      total: paths.length,
+      paths: paths.map((p) => ({ tile: p.tile, connected: p.connected, len: Math.round(p.len * 100) / 100 }))
+    };
+  }
+
+  // Named camera framings for the rig (and any future tour):
+  // 'town' = the default framing the owner reads the market in;
+  // 'high' = the plan view that proves the ground connects;
+  // 'stall' = a close framing on one stall's marking.
+  function setCamView(name, tile) {
+    focusId = null;
+    if (name === 'high') {
+      cam.dAz = AZ_BASE; cam.dEl = 1.14; cam.dDist = fitDistance * 1.02;
+      cam.dTarget.copy(HOME_TARGET);
+    } else if (name === 'stall' && typeof tile === 'number') {
+      const a = stallAnchor(tile);
+      cam.dAz = a.face;
+      cam.dEl = 0.58;
+      cam.dDist = Math.max(4.2, fitDistance * 0.16);
+      cam.dTarget.set(a.x + Math.sin(a.face) * 0.7, 1.1, a.z + Math.cos(a.face) * 0.7);
+    } else {
+      resetView();
+    }
+  }
+
   function snapshotHomes() { return keepers.snapshot(); }
 
   function setSelectedMiner(id) { keepers.setSelected(id); }
@@ -1088,6 +1234,24 @@ export function createScene(canvas) {
     refreshStalls,
     resetEffects,
     setGovernorStage,
+    setStallWin,
+    markingState: () => {
+      const marked = [];
+      for (let t = 0; t < 25; t++) {
+        if (stallGroups[t] && stallGroups[t].userData.marking) marked.push(t);
+      }
+      let glowI = 0;
+      if (winGlow) {
+        const g = stallGroups[winGlow.tile];
+        const mk = g && g.userData ? g.userData.marking : null;
+        if (mk) glowI = mk.signMat.emissiveIntensity;
+      }
+      return { marked, glowTile: winGlow ? winGlow.tile : -1, glowI };
+    },
+    worldScreenPos,
+    stallChipPos,
+    pathsCheck,
+    setCamView,
     setRegulars: (ids) => keepers.setRegulars(ids),
     fireBeacon: (id) => keepers.fireBeacon(id),
     camState: () => ({

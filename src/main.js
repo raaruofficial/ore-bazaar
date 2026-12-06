@@ -1,6 +1,7 @@
 import { createRoundState, applyEvent, EventPlayer, loadFixtureRound, formatSol, formatOre } from './feed.js';
 import { createScene } from './scene.js';
-import { createTownTracker, TIER_NAMES, pitchName } from './town.js';
+import { createTownTracker, TIER_NAMES, pitchName, nameOf, fmtMult } from './town.js';
+import { createPopups, rankDeltas, stallChipNode } from './popups.js';
 import { createRegulars, REGULARS_POLICY } from './regulars.js';
 
 // ORE BAZAAR — one market day, dawn to bell, on the fixture rounds.
@@ -11,7 +12,11 @@ import { createRegulars, REGULARS_POLICY } from './regulars.js';
 // stalls, streaks, rivalries, the gazette — so the town you return
 // to is not the town you left.
 
-const ROUND_ORDER = ['round-ordinary-1', 'round-ordinary-2', 'round-ordinary-3', 'round-crowded', 'round-motherlode'];
+// Round order comes from the extract manifest (fixtures/
+// manifest.json, built by tools/build_extract.py from the census
+// substrate) — the town plays real recorded rounds, in order.
+let ROUND_ORDER = [];
+let ALL_MINERS = [];
 
 const fetchJson = async (url) => {
   const r = await fetch(url);
@@ -36,6 +41,13 @@ const regBadgeEl = document.getElementById('reg-badge');
 const scene = createScene(plazaEl);
 scene.start();
 window.addEventListener('resize', () => scene.resize());
+
+// Settlement popups: positions arrive already in viewport px
+// (tagScreenPos / worldScreenPos), so the projector is identity.
+const popups = createPopups({
+  layer: document.getElementById('popups'),
+  project: (p) => p
+});
 
 let town = createTownTracker();
 const regulars = createRegulars();
@@ -113,6 +125,29 @@ function renderProfile() {
   const homes = scene.snapshotHomes();
   const home = homes[openProfileId];
   const share = state.total_deployed_lamports > 0 ? (v.roundSol / state.total_deployed_lamports) * 100 : 0;
+  // The bell's verdict on the most recent closed day — going to a
+  // stall and not going both land here, in numbers.
+  const lastDayEntry = v.days.length ? v.days[v.days.length - 1] : null;
+  const settled = (lastDayEntry && town.daysClosed() > 0 && lastDayEntry.day === town.daysClosed())
+    ? lastDayEntry : null;
+  let settleHtml = '';
+  if (settled) {
+    settleHtml = '<div class="p-sec">At the bell — day ' + settled.day + '</div>';
+    if (settled.went) {
+      settleHtml +=
+        statRow('ORE gained', '+' + formatOre(settled.oreRaw) + ' ORE') +
+        (settled.net > 0
+          ? statRow('SOL gained', '+' + formatSol(settled.net) + ' SOL')
+          : statRow('SOL lost', '−' + formatSol(-settled.net) + ' SOL')) +
+        statRow('SOL back', formatSol(settled.returned) + ' of ' + formatSol(settled.deployed) + ' SOL') +
+        (settled.multMilli >= 2000 ? statRow('Multiplier', '×' + fmtMult(settled.multMilli) + ' on the day') : '');
+    } else {
+      settleHtml +=
+        statRow('Sat out', 'No stall visited') +
+        statRow('SOL preserved', formatSol(settled.preserved) + ' SOL kept (typical stake)') +
+        statRow('ORE missed', formatOre(settled.missedOreRaw) + ' ORE — modelled');
+    }
+  }
   const initials = record.handle.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase();
   const holderHere = v.homeTile >= 0 ? town.holderOf(v.homeTile) : null;
 
@@ -121,7 +156,7 @@ function renderProfile() {
       '<div class="p-ident" style="background:linear-gradient(135deg,' + hexCss(liv.torso) + ',' + hexCss(liv.helmet) + ')">' + esc(initials) + '</div>' +
       '<div class="p-title">' +
         '<div class="p-eyebrow">Stall-keeper</div>' +
-        '<div class="p-handle">' + esc(record.handle) + '.skr</div>' +
+        '<div class="p-handle">' + esc(nameOf(record)) + '</div>' +
         '<div class="p-sub">' + esc(record.id) + ' · <span class="p-rank">rank #' + record.global_rank + '</span></div>' +
       '</div>' +
       '<button class="star' + (regulars.isRegular(openProfileId) ? ' on' : '') + '" data-fav="' + esc(openProfileId) + '" aria-label="Make a regular">' +
@@ -131,20 +166,28 @@ function renderProfile() {
     '<div class="p-sec">Their stall</div>' +
     (v.homeTile >= 0
       ? statRow('Home pitch', 'Tile ' + v.homeTile + ' — ' + pitchName(v.homeTile)) +
-        statRow('Stall', TIER_NAMES[town.tierOf(v.homeTile)] + (v.holdsHome ? ' · they hold it' : ' · held by ' + (holderHere ? (recordsById.get(holderHere)?.handle || holderHere) + '.skr' : '—')))
+        statRow('Stall', TIER_NAMES[town.tierOf(v.homeTile)] + (v.holdsHome ? ' · they hold it' : ' · held by ' + (holderHere ? nameOf(recordsById.get(holderHere)) || holderHere : '—')))
       : statRow('Home pitch', 'No deploys yet in this market')) +
     '<div class="p-sec">Today</div>' +
     statRow('Deployed today', formatSol(v.roundSol) + ' SOL') +
     statRow('Share of the day', share.toFixed(1) + '%') +
     statRow('Pitches worked', v.roundTiles + ' of 25') +
     statRow('Standing at', home ? 'tile ' + home.tile : 'the gate') +
+    settleHtml +
     '<div class="p-sec">In this market</div>' +
     statRow('Days at the plaza', String(v.daysActive)) +
     statRow('Deploys', String(v.deploys)) +
     statRow('SOL deployed', formatSol(v.sol) + ' SOL') +
+    statRow('ORE gained', '+' + formatOre(v.totals.oreGainedRaw) + ' ORE') +
+    statRow('SOL gained', '+' + formatSol(v.totals.solGained) + ' SOL') +
+    statRow('SOL lost', '−' + formatSol(v.totals.solLost) + ' SOL') +
+    (v.totals.roundsSat > 0
+      ? statRow('Days sat out', String(v.totals.roundsSat) + ' · kept ' + formatSol(v.totals.solPreserved) + ' SOL')
+      : '') +
+    (v.totals.bestMultMilli >= 2000 ? statRow('Best multiplier', '×' + fmtMult(v.totals.bestMultMilli)) : '') +
     statRow('Days taken', String(v.wins)) +
     (v.winStreak >= 2 ? statRow('Streak', v.winStreak + ' days in the money') : '') +
-    (v.rival ? statRow('Rival', (recordsById.get(v.rival.id)?.handle || v.rival.id) + '.skr · ' + v.rival.count + ' days shared in the money') : '') +
+    (v.rival ? statRow('Rival', (nameOf(recordsById.get(v.rival.id)) || v.rival.id) + ' · ' + v.rival.count + ' days shared in the money') : '') +
     '<div class="p-lbl">Tile fingerprint — where they work</div>' +
     fingerprintGrid(v.perTile) +
     '<div class="p-sec">Lifetime record</div>' +
@@ -155,25 +198,37 @@ function renderProfile() {
 
   if (reportOpen) html += renderReport(v, record);
 
-  html += '<div class="p-fine">Fixture record — the market&rsquo;s demo census. Unclaimed balances, ' +
-    'returns and claims are live-chain data the fixtures don&rsquo;t carry; the Bazaar shows only ' +
-    'what the record contains — never an invented number.</div>';
+  html += '<div class="p-fine">Real census rounds — this market replays five recorded ORE rounds ' +
+    'from the estate&rsquo;s census. SOL deployed is recorded fact. SOL returned and ORE won are the ' +
+    'estate&rsquo;s pro-rata model over each round&rsquo;s recorded payout pools, recounted exactly; ' +
+    'the day&rsquo;s timing is staged playback (the chain keeps no intra-round clock). A sat-out ' +
+    'day&rsquo;s preserved SOL is the keeper&rsquo;s typical stake, unspent; its missed ORE is ' +
+    'modelled on that stake and labelled as such. Names are short wallet addresses — these miners ' +
+    'hold no .skr names, and none are invented for them.</div>';
 
   profileEl.innerHTML = html;
 }
 
 function renderReport(v, record) {
-  let html = '<div class="p-sec">Full merchant report — ' + esc(record.handle) + '.skr</div>';
+  let html = '<div class="p-sec">Full merchant report — ' + esc(nameOf(record)) + '</div>';
   html += '<div class="p-lbl">Day by day</div>';
   if (!v.days.length) {
     html += '<div class="lb-empty">No days traded yet in this market.</div>';
   } else {
     html += '<div class="rep-table">';
-    html += '<div class="rep-row rep-head"><span>Day</span><span>Deploys</span><span>SOL</span><span>Pitches</span><span>Best</span><span>Took it</span></div>';
+    html += '<div class="rep-row rep-head"><span>Day</span><span>SOL in</span><span>SOL back</span><span>ORE</span><span>Net</span><span>Mult</span></div>';
     for (const d of v.days) {
-      html += '<div class="rep-row"><span>' + d.day + ' · r' + d.round + '</span><span>' + d.deploys + '</span><span>' +
-        formatSol(d.sol) + '</span><span>' + d.tiles + '</span><span>tile ' + d.bestTile + '</span><span>' +
-        (d.won ? '◆ yes' : '—') + '</span></div>';
+      if (d.went) {
+        html += '<div class="rep-row"><span>' + d.day + ' · r' + d.round + '</span><span>' +
+          formatSol(d.deployed) + '</span><span>' + formatSol(d.returned) + '</span><span>' +
+          '+' + formatOre(d.oreRaw) + '</span><span>' +
+          (d.net >= 0 ? '+' : '−') + formatSol(Math.abs(d.net)) + (d.won ? ' ◆' : '') + '</span><span>' +
+          (d.multMilli >= 2000 ? '×' + fmtMult(d.multMilli) : '—') + '</span></div>';
+      } else {
+        html += '<div class="rep-row"><span>' + d.day + ' · r' + d.round + '</span><span>—</span><span>' +
+          'kept ' + formatSol(d.preserved) + '</span><span>' +
+          'missed ' + formatOre(d.missedOreRaw) + '*</span><span>sat out</span><span>—</span></div>';
+      }
     }
     html += '</div>';
   }
@@ -185,17 +240,33 @@ function renderReport(v, record) {
       html += statRow('Tile ' + b.tile + ' — ' + pitchName(b.tile), formatSol(b.sol) + ' SOL · ' + Math.round(b.share * 100) + '% of their trade');
     }
   }
+  html += '<div class="p-lbl">The window&rsquo;s tally</div>';
+  html += statRow('ORE gained', '+' + formatOre(v.totals.oreGainedRaw) + ' ORE');
+  html += statRow('SOL gained', '+' + formatSol(v.totals.solGained) + ' SOL');
+  html += statRow('SOL lost', '−' + formatSol(v.totals.solLost) + ' SOL');
+  html += statRow('Days sat out', String(v.totals.roundsSat));
+  html += statRow('SOL preserved by sitting', formatSol(v.totals.solPreserved) + ' SOL');
+  html += statRow('ORE missed sitting', formatOre(v.totals.missedOreRaw) + ' ORE — modelled');
+  if (v.totals.bestMultMilli > 0) html += statRow('Best multiplier', '×' + fmtMult(v.totals.bestMultMilli));
+  if (v.stallsWorked.length) {
+    html += '<div class="p-lbl">Stalls worked</div>';
+    for (const s of v.stallsWorked) {
+      html += statRow('Tile ' + s.tile + ' — ' + pitchName(s.tile), s.rounds + (s.rounds === 1 ? ' round' : ' rounds'));
+    }
+  }
   html += '<div class="p-lbl">Form</div>';
   html += statRow('Current streak', v.winStreak > 0 ? v.winStreak + (v.winStreak === 1 ? ' day' : ' days') + ' in the money' : 'Out of the money');
   html += statRow('Best streak', v.bestWinStreak + (v.bestWinStreak === 1 ? ' day' : ' days'));
   html += statRow('Days taken', v.wins + ' of ' + v.daysActive + ' days traded');
   if (v.rival) {
     const rr = recordsById.get(v.rival.id);
-    html += statRow('Chief rival', (rr ? rr.handle : v.rival.id) + '.skr — ' + v.rival.count + ' days shared in the money');
+    html += statRow('Chief rival', (rr ? nameOf(rr) : v.rival.id) + ' — ' + v.rival.count + ' days shared in the money');
   }
-  html += '<div class="p-fine">Every figure in this report is recounted from the market&rsquo;s own event fold. ' +
-    'Report depth is governed by a single policy constant (REGULARS_POLICY.reportDepth, currently &ldquo;open&rdquo;) — ' +
-    'the Merchant Pass seam: depth is where a real pass would sit. In this build the report is free, in full.</div>';
+  html += '<div class="p-fine">Every figure in this report is recounted from the market&rsquo;s own event fold — ' +
+    'deploys are recorded fact; returns and ORE are the pro-rata model over the rounds&rsquo; recorded pools; ' +
+    '*missed ORE is modelled on the keeper&rsquo;s typical stake. Report depth is governed by a single policy ' +
+    'constant (REGULARS_POLICY.reportDepth, currently &ldquo;open&rdquo;) — the Merchant Pass seam: depth is ' +
+    'where a real pass would sit. In this build the report is free, in full.</div>';
   return html;
 }
 
@@ -277,7 +348,7 @@ function renderGazette() {
   const regLines = lines.filter((l) => {
     for (const id of regIds) {
       const r = recordsById.get(id);
-      if (r && l.text.indexOf(r.handle + '.skr') !== -1) return true;
+      if (r && l.text.indexOf(nameOf(r)) !== -1) return true;
     }
     return false;
   });
@@ -286,7 +357,7 @@ function renderGazette() {
   const lineHtml = (l, cls) => {
     let hit = null;
     for (const r of recordsById.values()) {
-      if (l.text.indexOf(r.handle + '.skr') !== -1) { hit = r.id; break; }
+      if (l.text.indexOf(nameOf(r)) !== -1) { hit = r.id; break; }
     }
     return '<div class="gz-line ' + cls + '"' + (hit ? ' data-miner="' + esc(hit) + '"' : '') + '>' + esc(l.text) + '</div>';
   };
@@ -326,7 +397,7 @@ function renderBoard() {
     html +=
       '<div class="lb-row' + (r.id === openProfileId ? ' sel' : '') + '" data-miner="' + esc(r.id) + '">' +
         '<div class="lb-rank">' + (i + 1) + '</div>' +
-        '<div class="lb-name">' + esc(r.record.handle) + '.skr' +
+        '<div class="lb-name">' + esc(nameOf(r.record)) +
           '<small>' + esc(r.id) +
           (r.wins > 0 ? ' · ' + r.wins + (r.wins === 1 ? ' day' : ' days') + ' taken this market' : '') +
           '</small></div>' +
@@ -361,7 +432,7 @@ function renderRegulars() {
       html +=
         '<div class="fav-chip" data-miner="' + esc(record.id) + '">' +
           '<div class="p-ident" style="background:linear-gradient(135deg,' + hexCss(liv.torso) + ',' + hexCss(liv.helmet) + ')">' + esc(initials) + '</div>' +
-          '<div class="fav-meta"><div class="fav-name">' + esc(record.handle) + '.skr</div>' +
+          '<div class="fav-meta"><div class="fav-name">' + esc(nameOf(record)) + '</div>' +
           '<div class="fav-sub">' +
             (inRound ? '#' + rankOf.get(record.id) + ' today · ' + formatSol(solOf.get(record.id)) + ' SOL' : 'Not trading today') +
           '</div></div>' +
@@ -451,16 +522,55 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------- the day loop ----------------
 let capGeneration = 0; // bumped by capSeek to retire any live playRound
+let folding = false;   // true while foldEvents seeks: per-event UI
+                       // passes are batched into one at the fold's
+                       // end (the fold itself is identical either
+                       // way — only the painting is throttled, so a
+                       // 3,800-event census day folds in one pass)
+
+// The settlement burst: the winning stall's marking lights up
+// and every cast visitor's result floats over their figure —
+// ORE gained, SOL gained/lost, a multiplier badge when the day
+// paid a multiple. Sitters get no chip: at the stall, absence is
+// the signal; their result is in their record.
+function firePopups(ev) {
+  const s = town.lastSettlement();
+  if (!s) return;
+  scene.setStallWin(s.winTile);
+  const entries = [];
+  for (const [id, delta] of s.deltas) {
+    const rec = recordsById.get(id);
+    if (!rec || !rec.figure) continue; // chips belong to the cast — the town's faces
+    entries.push({ id, delta });
+  }
+  const pinned = new Set(regulars.list());
+  if (openProfileId) pinned.add(openProfileId);
+  const ranked = rankDeltas(entries);
+  ranked.sort((a, b) => ((pinned.has(b.id) ? 1 : 0) - (pinned.has(a.id) ? 1 : 0)));
+  popups.burst(ranked.map((e) => ({
+    id: e.id,
+    delta: e.delta,
+    getPos: () => scene.tagScreenPos(e.id) || scene.minerScreenPos(e.id)
+  })), performance.now());
+  popups.stallChip(
+    () => scene.worldScreenPos(scene.stallChipPos(s.winTile)),
+    stallChipNode(s.winTile, ev.ore_pool_raw, ev.returned_pool_lamports),
+    performance.now()
+  );
+}
 
 function handleEvent(ev) {
     applyEvent(state, ev);
     town.apply(ev);
 
     if (ev.kind === 'round_open') {
-      recordsById.clear();
+      // records MERGE (never clear): the town's record book is the
+      // whole census window, loaded at boot; the roster just
+      // re-asserts the cast. Figures, though, are the roster only.
       for (const m of ev.miners || []) recordsById.set(m.id, m);
       scene.setMiners(ev.miners);
       scene.setRegulars(regulars.list());
+      popups.clear();
       hideBanner();
       refreshStalls();
     }
@@ -471,7 +581,7 @@ function handleEvent(ev) {
         regularBeaconed.add(ev.miner);
         scene.fireBeacon(ev.miner);
       }
-      refreshStalls();
+      if (!folding) refreshStalls();
     }
 
     scene.applyEvent(ev);
@@ -500,6 +610,12 @@ function handleEvent(ev) {
       refreshStalls();
     }
 
+    if (ev.kind === 'settlement') {
+      firePopups(ev);
+      refreshStalls();
+    }
+
+    if (folding) return;
     updateFacts();
     if (openProfileId) renderProfile();
     updateBadges();
@@ -546,10 +662,28 @@ function updateTransport() {
 function foldEvents(events, offsetMs) {
   state = createRoundState();
   regularBeaconed.clear();
+  // every fold starts from a clean effect slate: scene effects
+  // raised while folding EARLIER days of a multi-day seek (a
+  // motherlode caravan, a win glow) must not leak into the day
+  // the fold lands on — the target day's own fold re-raises
+  // whatever its offset honestly carries
+  scene.resetEffects();
   const p = new EventPlayer(events);
   p.onEvent(handleEvent);
   p.setSpeed(transport.speed);
-  p.seek(offsetMs);
+  folding = true;
+  try {
+    p.seek(offsetMs);
+  } finally {
+    folding = false;
+  }
+  // one full UI pass at the fold's end — the state a played town
+  // and a seeked town share, painted once
+  refreshStalls();
+  updateFacts();
+  if (openProfileId) renderProfile();
+  updateBadges();
+  if (!panelEl.hidden) renderPanel();
   return p;
 }
 
@@ -559,6 +693,7 @@ async function foldTo(idx, offsetMs) {
   const token = ++loadToken;
   capGeneration++;
   town = createTownTracker();
+  town.addRecords(ALL_MINERS);
   dayWinners = new Set();
   garlandTiles = new Set();
   festivalTile = -1;
@@ -717,10 +852,31 @@ scene.setRegulars(regulars.list());
 const CAP_MODE = CAP_MODE_EARLY;
 if (CAP_MODE) {
   document.getElementById('transport').hidden = true;
-} else {
-  startDay(0).catch((err) => { showBanner('The market is quiet — ' + err.message); });
 }
 requestAnimationFrame(drive);
+
+// Boot: the extract manifest names the rounds; miners.json is
+// the town's record book (every wallet in the window). Both load
+// before the first day opens, in either mode.
+let resolveReady;
+const readyPromise = new Promise((r) => { resolveReady = r; });
+async function boot() {
+  const manifest = await fetchJson(import.meta.env.BASE_URL + 'fixtures/manifest.json');
+  ROUND_ORDER = manifest.rounds.map((n) => n.replace(/\.json$/, ''));
+  ALL_MINERS = await fetchJson(import.meta.env.BASE_URL + 'fixtures/miners.json');
+  recordsById.clear();
+  for (const m of ALL_MINERS) recordsById.set(m.id, m);
+  town.addRecords(ALL_MINERS);
+  if (CAP_MODE) {
+    scene.setMiners(ALL_MINERS.filter((m) => m.figure));
+    scene.setRegulars(regulars.list());
+    refreshStalls();
+  } else {
+    await startDay(0);
+  }
+  resolveReady();
+}
+boot().catch((err) => { showBanner('The market is quiet — ' + err.message); resolveReady(); });
 
 // ---------------- verification hooks (the Quarry's __quarry pattern) --
 window.__bazaar = {
@@ -766,6 +922,7 @@ window.__bazaar = {
   // tools/recount.py, an independent implementation of the same rules.
   recountAll: async () => {
     const t2 = createTownTracker();
+    t2.addRecords(ALL_MINERS);
     for (const name of ROUND_ORDER) {
       const { events } = await loadFixtureRound(fetchJson, name);
       const sorted = [...events].sort((a, b) => a.seq - b.seq);
@@ -775,13 +932,31 @@ window.__bazaar = {
   }
 };
 
-if (CAP_MODE) {
-  window.__bazaar.ready = (async () => {
-    const miners = await fetchJson(import.meta.env.BASE_URL + 'fixtures/miners.json');
-    recordsById.clear();
-    for (const m of miners) recordsById.set(m.id, m);
-    scene.setMiners(miners);
-    scene.setRegulars(regulars.list());
-    refreshStalls();
-  })();
-}
+window.__bazaar.setCamView = (name, tile) => scene.setCamView(name, tile);
+window.__bazaar.markingState = () => scene.markingState();
+window.__bazaar.pathsCheck = () => scene.pathsCheck();
+window.__bazaar.popupCount = () => popups.count();
+window.__bazaar.settlement = () => {
+  const s = town.lastSettlement();
+  if (!s) return null;
+  return {
+    day: s.day, round: s.round, winTile: s.winTile,
+    deltas: Object.fromEntries(s.deltas),
+    sitters: Object.fromEntries(s.sitters)
+  };
+};
+window.__bazaar.capSettle = async (name) => {
+  const idx = ROUND_ORDER.indexOf(name);
+  if (idx < 0) throw new Error('unknown round ' + name);
+  const { events } = await loadFixtureRound(fetchJson, name);
+  const s = events.find((e) => e.kind === 'settlement');
+  const open = events.find((e) => e.kind === 'round_open');
+  const off = s ? (s.t - (open ? open.t : 0)) + 1 : Number.MAX_SAFE_INTEGER;
+  await foldTo(idx, off);
+  // hold the settled moment for capture: left playing, the
+  // drive loop would roll dusk -> night -> the next day and
+  // clear the win glow before a still can be taken
+  setPlaying(false);
+};
+window.__bazaar.roundOrder = () => ROUND_ORDER.slice();
+window.__bazaar.ready = readyPromise;

@@ -88,19 +88,64 @@ function awningTexture(colorA, colorB) {
   return t;
 }
 
-function signTexture(text) {
+// The stall sign — EVERY tier, no exceptions (owner requirement
+// 2026-12-05: "Are there clear markings on the stalls?" — in v2
+// only shopfronts had one, handle only). The TILE NUMBER large,
+// the keeper's name under it, on a board over the front of every
+// stall. Finish scales with tier (plank → gilt board); presence
+// and legibility never do.
+function signTexture(tile, name, tier, dark) {
   const cv = document.createElement('canvas');
-  cv.width = 512; cv.height = 96;
+  cv.width = 512; cv.height = 256;
   const g = cv.getContext('2d');
-  g.fillStyle = '#3a2a1a'; g.fillRect(0, 0, 512, 96);
-  g.strokeStyle = '#e8b33d'; g.lineWidth = 4; g.strokeRect(7, 7, 498, 82);
-  let size = 44;
-  const font = (s) => `700 ${s}px ui-rounded, "Avenir Next", "Segoe UI", system-ui, sans-serif`;
-  g.font = font(size);
-  while (g.measureText(text).width > 452 && size > 24) { size -= 3; g.font = font(size); }
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = '#f3e5c8';
-  g.fillText(text, 256, 52);
+  g.fillStyle = dark ? '#171310' : (tier >= 2 ? '#2b1e10' : '#3a2a18');
+  g.fillRect(0, 0, 512, 256);
+  g.strokeStyle = 'rgba(0,0,0,0.35)';
+  g.lineWidth = 3;
+  for (let y = 64; y < 256; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(512, y); g.stroke(); }
+  g.strokeStyle = dark ? '#4a4238' : (tier >= 3 ? '#e8c766' : '#c9a24d');
+  g.lineWidth = tier >= 3 ? 10 : 6;
+  g.strokeRect(10, 10, 492, 236);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = dark ? '#6b6257' : '#f7ead0';
+  g.font = '700 102px ui-rounded, "Avenir Next", "Segoe UI", system-ui, sans-serif';
+  g.fillText('TILE ' + tile, 256, 94, 470);
+  g.fillStyle = dark ? '#575046' : (tier >= 3 ? '#e8c766' : '#d9c08a');
+  g.font = '700 46px ui-rounded, "Avenir Next", "Segoe UI", system-ui, sans-serif';
+  g.fillText(name.length > 16 ? name.slice(0, 16) : name, 256, 198, 470);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+// Floating tile-number medallion (SimCity marker): a gold-ringed
+// disc sprite above every stall — the tile number readable at the
+// DEFAULT town framing, where a 3D board alone is too small. It
+// brightens and swells with the sign glow when the tile wins.
+function medallionTexture(tile, dark) {
+  const cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 256;
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, 256, 256);
+  g.beginPath();
+  g.arc(128, 128, 112, 0, Math.PI * 2);
+  g.fillStyle = dark ? '#221c15' : '#2b1e10';
+  g.fill();
+  g.lineWidth = 14;
+  g.strokeStyle = dark ? '#57503f' : '#e8c766';
+  g.stroke();
+  g.beginPath();
+  g.arc(128, 128, 88, 0, Math.PI * 2);
+  g.lineWidth = 3;
+  g.strokeStyle = dark ? '#454033' : '#8a6d2f';
+  g.stroke();
+  g.fillStyle = dark ? '#7a7264' : '#f7ead0';
+  g.font = '700 104px ui-rounded, "Avenir Next", "Segoe UI", system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(String(tile), 128, 134);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
@@ -113,7 +158,7 @@ const FLOWER_COLS = [PAL.rose, PAL.butter, PAL.sage, 0xe8e0f0];
 
 // Builds one stall. Local +z is the front (counter side); the group
 // is rotated to the pitch's face by the scene.
-export function buildStall({ tier, livery, handle, golden, district }) {
+export function buildStall({ tier, livery, handle, skr, tile, golden, district, dark }) {
   const g = new THREE.Group();
   const rand = mulberry32(handle ? handle.length * 7919 + tier * 131 : 17);
   const colA = css(livery.torso);
@@ -249,16 +294,46 @@ export function buildStall({ tier, livery, handle, golden, district }) {
     r1.rotation.x = 0.5;
     const r2 = box(g, rbox(2.5, 0.06, 1.35, 0.02), roofMat, 0, 1.72, -0.5);
     r2.rotation.x = -0.5;
-    const sign = new THREE.Mesh(rbox(1.75, 0.34, 0.05, 0.02), new THREE.MeshStandardMaterial({
-      map: signTexture((handle || 'stall') + '.skr'), roughness: 0.85
-    }));
-    sign.position.set(0, 1.42, 0.98);
-    sign.castShadow = true;
-    g.add(sign);
     lamp(-0.88, 1.24, 0.95, 0.058);
     lamp(0.88, 1.24, 0.95, 0.058);
     flowerBox(0, 1.02);
   }
+
+  // ---- THE MARKING (every tier): sign board on two poles over
+  // the front + floating number medallion above it. The board's
+  // size and finish grow with tier; the medallion is identical
+  // town-wide so the eye learns one symbol. signMat/medallionMat
+  // are the win-glow handles (scene pulses them at settlement).
+  const SIGN_W = [1.5, 1.7, 1.9, 2.2][tier];
+  const SIGN_Y = [1.98, 2.02, 2.1, 2.42][tier];
+  const SIGN_Z = tier >= 3 ? 0.55 : 0.95;
+  const signTex = signTexture(tile, skr ? (handle || 'stall') + '.skr' : (handle || 'stall'), tier, dark);
+  const signMat = new THREE.MeshStandardMaterial({
+    map: signTex, roughness: 0.85,
+    emissive: 0xffb84d, emissiveMap: signTex, emissiveIntensity: 0
+  });
+  const sign = new THREE.Mesh(rbox(SIGN_W, SIGN_W * 0.5, 0.05, 0.02), signMat);
+  sign.position.set(0, SIGN_Y, SIGN_Z);
+  sign.castShadow = true;
+  g.add(sign);
+  const poleMat = tier >= 3 ? tmat('metal', PAL.gold, { r: 0.4, metal: 0.6 }) : woodDark;
+  const poleBase = tier >= 3 ? 1.45 : 0.1;         // shopfront poles rise from the roofline
+  const poleTop = SIGN_Y - SIGN_W * 0.25;          // the board's bottom edge
+  const poleGeo = new THREE.CylinderGeometry(0.035, 0.045, Math.max(0.2, poleTop - poleBase), 6);
+  for (const px of [-(SIGN_W / 2 - 0.14), SIGN_W / 2 - 0.14]) {
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.set(px, (poleBase + poleTop) / 2, SIGN_Z - 0.02);
+    pole.castShadow = true;
+    g.add(pole);
+  }
+  const medallionMat = new THREE.SpriteMaterial({
+    map: medallionTexture(tile, dark), transparent: true, depthWrite: false
+  });
+  const medallion = new THREE.Sprite(medallionMat);
+  medallion.scale.set(0.95, 0.95, 1);
+  medallion.position.set(0, SIGN_Y + SIGN_W * 0.25 + 0.62, SIGN_Z);
+  g.add(medallion);
+  g.userData.marking = { signMat, medallion, medallionMat, baseMedallionScale: 0.95 };
 
   // district dressing — feel only, no data
   if (district === 'food') {

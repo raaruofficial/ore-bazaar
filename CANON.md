@@ -4,8 +4,10 @@ The town square of the ORE ecosystem. Vehicle = RECOGNITION: ORE miners are
 invisible to each other today (a leaderboard of truncated addresses); the
 Bazaar turns real miners into known stall-keepers in a living market town.
 Fuel = real ORE round data. Built in-house on the ORE Quarry's proven
-engineering (deterministic fold, mulberry32 seed 20261204, same 24-miner cast
-and 5 fixture rounds, Three.js scene discipline, quality governor).
+engineering (deterministic fold, Three.js scene discipline, quality
+governor). v1/v2 played a 24-miner fixture cast over 5 fixture rounds;
+v3 plays a real census extract — see "The stall economy" below, which
+supersedes the fixture framing wherever they differ.
 
 Owner delegation 2026-12-04 23:07 PST: "Build it out how you think is best
 need to make something super sticky — I trust your judgment don't fail."
@@ -21,7 +23,9 @@ Name accepted + repo ordered 23:09. Merchant reports tied in 23:10.
   from place + people + story: the town persists across days, regulars are
   yours, the gazette gives a reason to return, and the same cast recurs
   until you KNOW them.
-- .skr identity is the soul: every keeper is their handle, everywhere.
+- Identity is the soul: every keeper is their name, everywhere — a .skr
+  handle where the record carries one; for census wallets (v3) their
+  short address, exactly as recorded, never a decorated invention.
 
 ## The slice (v1 — one market day)
 
@@ -162,6 +166,90 @@ Name accepted + repo ordered 23:09. Merchant reports tied in 23:10.
 - **Live**: commit `df2c821`; served bundle `index-CAPy1zAN.js` md5
   `d512dc05e60e1ceb8814d026800092e2` verified byte-identical at
   https://raaruofficial.github.io/ore-bazaar/ ; dist 2.0 MB total.
+
+## The stall economy (v3 — owner direction 2026-12-05 12:45–12:48 PST)
+
+The owner asked what a stall IS ("is a stall representative of a tile or
+how do we frame that, it's kind of half baked") and for SimCity 5 result
+popups per individual. The framing, settled here:
+
+- **A STALL IS A TILE WITH A KEEPER.** The 25 stalls are the board's 25
+  tiles. Each is kept by the miner who dominates that tile over the
+  featured window. Dominance = **excess**: SOL on the tile minus the
+  wallet's own flat baseline (their window total / 25). Raw
+  most-deployed was tested and rejected on the data: one flat spreader
+  (1.2 SOL/round over all 25 tiles) out-deploys every specialist on
+  every tile while favouring nothing — a book that leans nowhere keeps
+  no stall. A keeper may hold several pitches: the window yields **five
+  houses** (FBqh… 10 pitches, AziK… 5, YwSu… 5, 55nF… 3, 5pBj… 2). That
+  concentration is the census's own structure (DEPLOY_STATS §12: a few
+  automated strategies run most of the field), printed here plainly
+  rather than dressed into a fictional 25-keeper town.
+- **GOING TO A STALL = deploying on that tile in a round. NOT GOING =
+  sitting the round out.** Both have a result, read per individual.
+- **THE STALL PAYS OUT AT RESOLUTION.** The winning tile's stall pays
+  its visitors from the round's recorded pools; losing visitors lose
+  their stake; sitters keep their SOL and gain nothing. No invented
+  economy: every number is the round's real per-wallet delta.
+- **The data is real now.** v3 replaces the fixture cast/rounds with an
+  EXTRACT of the census substrate (`tools/build_extract.py`): five
+  recorded rounds (496590, 497102, 497121, 497665, 497701 — an ordinary
+  day, a 34.8-ORE motherlode, the ×22.3 sniper day, a ×20.6 day, and
+  the 119.8-ORE festival), each reconciliation-gated against rounds_v4
+  before selection. 242 wallets, a 40-figure cast (the five houses +
+  the window's story wallets + top deployers). The raw corpus never
+  ships — an extract, as always.
+- **Fact vs model, labelled everywhere it matters.** SOL deployed is
+  recorded fact. SOL returned and ORE won are the estate's pro-rata
+  model (`deploy_stats_2026-12-05.py`: share = winning-tile stake /
+  winning-tile total, applied to the round's recorded pools), split by
+  largest-remainder so per-wallet figures sum EXACTLY to the recorded
+  pools — recounted from first principles in `tools/recount.py`.
+  Intra-round timing is STAGED playback (the substrate carries no
+  intra-round timestamps) and the fine print says so. These miners
+  hold no .skr names; figures and signs carry short wallet addresses,
+  never invented names.
+- **Popups (SimCity 5 language).** At the bell, over each cast
+  visitor's figure: gold chip +N.NN ORE, green +N.NNNN SOL gained /
+  rose −N.NNNN SOL lost, and a ×N.N multiplier badge when the day
+  paid ≥2× the stake — rise-and-fade with a scale pop, capped at 20
+  concurrent (multipliers first, regulars and the open profile
+  pinned). The winning stall gets its own payout chip. **Sitters get
+  no chip — absence at the stall is the signal**; their record shows
+  the held result: SOL preserved (their typical stake — the lower
+  median of their prior traded days in the window) and ORE missed
+  (MODELLED on that stake at the day's pro-rata rate, labelled
+  modelled wherever it appears).
+- **Per-individual scorekeeping.** Every profile carries the three
+  numbers per day and for the window (ORE gained / SOL gained / SOL
+  lost), the went/sat-out record (rounds worked per stall, days sat
+  out, SOL preserved, best multiplier). The gazette gains money lines
+  from the same deltas: biggest payday, biggest multiplier, costliest
+  sit-out. Gazette editorial caps were re-derived for a ~150-winner
+  field: streak lines take a 3+ day run, at most three per day; dark
+  lines print for stall HOLDERS only.
+- **Clear markings (owner, 12:46).** EVERY stall, every tier, carries
+  a sign board on poles over its front: TILE number large, keeper's
+  name under it — finish scales with tier, presence never does. A
+  gold-ringed number medallion floats above every stall so the tile
+  number reads at the DEFAULT town framing. At settlement the winning
+  stall's marking lights up (sign emissive + medallion swell) in step
+  with the popups. The capture set includes the default framing and
+  the delivery report states how many of the 25 numbers read there.
+- **Connected ground (owner, 12:48).** Stall placement and paths come
+  from ONE layout source: `src/paths.js` derives each stall's dirt
+  apron from its slot in the same placement table that positions the
+  stall — from the stall's front along its facing to the first
+  circulation surface (plaza, ring road, street, lanes). A stall
+  cannot land where the paths don't reach. The rig asserts 25/25
+  fronts connected from the live placement (`__bazaar.pathsCheck()`)
+  and the capture set includes a high-angle frame.
+- **Tier thresholds rescaled to the chain**: stall tier now reads the
+  holder's CHAIN lifetime deployed from the substrate (250 / 1,500 /
+  10,000 SOL) — the five houses land at tiers 1/2/2/3/3, dressing
+  10/10/5 stalls. (The miners_v4 per-row lifetime counter is populated
+  for only a minority of wallets; the substrate's chain counter is the
+  record of truth and the builder says so in its source.)
 
 ## Honest debits
 

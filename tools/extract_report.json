@@ -1,0 +1,234 @@
+{
+ "featured": [
+  {
+   "round": 496590,
+   "winner": 11,
+   "miners": 169,
+   "total_deployed_lamports": 8923143153,
+   "returned_pool_lamports": 7986152098,
+   "ore_pool_raw": 100000000000,
+   "motherlode_ore": 0.0,
+   "best_multiplier": 11.09,
+   "best_multiplier_wallet": "Eq84s2HKMLJpVKwJWonrSQmiC2dHvA8Ent7Ftpne25Fz",
+   "reconciled": true
+  },
+  {
+   "round": 497102,
+   "winner": 9,
+   "miners": 157,
+   "total_deployed_lamports": 10521723122,
+   "returned_pool_lamports": 9412595001,
+   "ore_pool_raw": 3580000000000,
+   "motherlode_ore": 34.8,
+   "best_multiplier": 4.94,
+   "best_multiplier_wallet": "HwQVQAFKaa3qGrrnuJBG3x5SPvFbdjsmSrRR4km3fjZd",
+   "reconciled": true
+  },
+  {
+   "round": 497121,
+   "winner": 3,
+   "miners": 159,
+   "total_deployed_lamports": 8970948728,
+   "returned_pool_lamports": 8028680689,
+   "ore_pool_raw": 100000000000,
+   "motherlode_ore": 0.0,
+   "best_multiplier": 22.35,
+   "best_multiplier_wallet": "Eq84s2HKMLJpVKwJWonrSQmiC2dHvA8Ent7Ftpne25Fz",
+   "reconciled": true
+  },
+  {
+   "round": 497665,
+   "winner": 9,
+   "miners": 158,
+   "total_deployed_lamports": 11723624426,
+   "returned_pool_lamports": 10496104218,
+   "ore_pool_raw": 100000000000,
+   "motherlode_ore": 0.0,
+   "best_multiplier": 20.64,
+   "best_multiplier_wallet": "FFo5JABGkWvXgWPtdV4EYqVaL6Giyzi5Fzw1Ev35hoo3",
+   "reconciled": true
+  },
+  {
+   "round": 497701,
+   "winner": 23,
+   "miners": 160,
+   "total_deployed_lamports": 13921103341,
+   "returned_pool_lamports": 12458036104,
+   "ore_pool_raw": 12080000000000,
+   "motherlode_ore": 119.8,
+   "best_multiplier": 3.24,
+   "best_multiplier_wallet": "2tDT31WBssTBtniTNPX7toRuQvGXCwPmvA6boPxsswgp",
+   "reconciled": true
+  }
+ ],
+ "selection_note": "fixed list; see module docstring",
+ "keepers": {
+  "0": {
+   "keeper": "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo",
+   "window_sol_on_tile": 0.127,
+   "excess_sol": 0.0762
+  },
+  "1": {
+   "keeper": "YwSupB1kFaM48gsbu1puQeQqooQSnj6ch6tA18jut31",
+   "window_sol_on_tile": 0.1,
+   "excess_sol": 0.032
+  },
+  "2": {
+   "keeper": "YwSupB1kFaM48gsbu1puQeQqooQSnj6ch6tA18jut31",
+   "window_sol_on_tile": 0.1,
+   "excess_sol": 0.032
+  },
+  "3": {
+   "keeper": "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo",
+   "window_sol_on_tile": 0.127,
+   "excess_sol": 0.0762
+  },
+  "4": {
+   "keeper": "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo",
+   "window_sol_on_tile": 0.127,
+   "excess_sol": 0.0762
+  },
+  "5": {
+   "keeper": "55nFE6M3juE4kTVmFfyz9vVX8HuLgnsW7thLM83mmqjh",
+   "window_sol_on_tile": 0.1413338,
+   "excess_sol": 0.04021742
+  },
+  "6": {
+   "keeper": "AziK4S5qPdDcWKUeHAfv7SzGqRyDf5RYWhRw1PEMMfSv",
+   "window_sol_on_tile": 0.1,
+   "excess_sol": 0.06
+  },
+  "7": {
+   "keeper": "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo",
+   "window_sol_on_tile": 0.127,
+   "excess_sol": 0.0762
+  },
+  "8": {
+   "keeper": "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo",
+   "window_sol_on_tile": 0.127,
+   "excess_sol": 0.0762
+  },
+  "9": {
+   "keeper": "AziK4S5qPdDcWKUeHAfv7SzGqRyDf5RYWhRw1PEMMfSv",
+   "window_sol_on_tile": 0.1,
+   "excess_sol": 0.06
+  },
+  "10": {
+   "keeper": "YwSupB1kFaM48gsbu1puQeQqooQSnj6ch6tA18jut31",
+   "window_sol_on_tile": 0.1,
+   "excess_sol": 0.032
+  },
+  "11": {
+   "keeper": "AziK4S5qPdDcWKUeHAfv7SzGqRyDf5RYWhRw1PEMMfSv",
+   "window_sol_on_tile": 0.1,
+   "excess_sol": 0.06
+  },
+  "12": {
+   "keeper": "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo",
+   "window_sol_on_tile": 0.127,
+   "excess_sol": 0.0762
+  },
+  "13": {
+   "keeper": "55nFE6M3juE4kTVmFfyz9vVX8HuLgnsW7thLM83mmqjh",
+   "window_sol_on_tile": 0.1345753,
+   "excess_sol": 0.03345892
+  },
+  "14": {
+   "keeper": "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo",
+   "window_sol_on_tile": 0.127,
+   "excess_sol": 0.0762
+  },
+  "15": {
+   "keeper": "YwSupB1kFaM48gsbu1puQeQqooQSnj6ch6tA18jut31",
+   "window_sol_on_tile": 0.1,
+   "excess_sol": 0.032
+  },
+  "16": {
+   "keeper": "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo",
+   "window_sol_on_tile": 0.127,
+   "excess_sol": 0.0762
+  },
+  "17": {
+   "keeper": "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo",
+   "window_sol_on_tile": 0.127,
+   "excess_sol": 0.0762
+  },
+  "18": {
+   "keeper": "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo",
+   "window_sol_on_tile": 0.127,
+   "excess_sol": 0.0762
+  },
+  "19": {
+   "keeper": "AziK4S5qPdDcWKUeHAfv7SzGqRyDf5RYWhRw1PEMMfSv",
+   "window_sol_on_tile": 0.1,
+   "excess_sol": 0.06
+  },
+  "20": {
+   "keeper": "5pBjTDa7g192tpKiA6UpdVKKSE1Lkm8YghWcsN93Qytm",
+   "window_sol_on_tile": 0.060940738,
+   "excess_sol": 0.03526638752
+  },
+  "21": {
+   "keeper": "5pBjTDa7g192tpKiA6UpdVKKSE1Lkm8YghWcsN93Qytm",
+   "window_sol_on_tile": 0.060848832,
+   "excess_sol": 0.035174481519999995
+  },
+  "22": {
+   "keeper": "AziK4S5qPdDcWKUeHAfv7SzGqRyDf5RYWhRw1PEMMfSv",
+   "window_sol_on_tile": 0.1,
+   "excess_sol": 0.06
+  },
+  "23": {
+   "keeper": "55nFE6M3juE4kTVmFfyz9vVX8HuLgnsW7thLM83mmqjh",
+   "window_sol_on_tile": 0.1407926,
+   "excess_sol": 0.03967622
+  },
+  "24": {
+   "keeper": "YwSupB1kFaM48gsbu1puQeQqooQSnj6ch6tA18jut31",
+   "window_sol_on_tile": 0.1,
+   "excess_sol": 0.032
+  }
+ },
+ "houses": {
+  "FBqhDSwuWSaTa48UcPfhYHvDnajEajFyJ4jvUbwn2EVo": 10,
+  "YwSupB1kFaM48gsbu1puQeQqooQSnj6ch6tA18jut31": 5,
+  "AziK4S5qPdDcWKUeHAfv7SzGqRyDf5RYWhRw1PEMMfSv": 5,
+  "55nFE6M3juE4kTVmFfyz9vVX8HuLgnsW7thLM83mmqjh": 3,
+  "5pBjTDa7g192tpKiA6UpdVKKSE1Lkm8YghWcsN93Qytm": 2
+ },
+ "cast_size": 40,
+ "cast_sitters_per_round": {
+  "496590": 14,
+  "497102": 13,
+  "497121": 14,
+  "497665": 13,
+  "497701": 16
+ },
+ "keeper_chain_lifetime_sol": [
+  371.8,
+  371.8,
+  371.8,
+  371.8,
+  371.8,
+  371.8,
+  371.8,
+  371.8,
+  371.8,
+  371.8,
+  1862.7,
+  1862.7,
+  1862.7,
+  1862.7,
+  1862.7,
+  2742.2,
+  2742.2,
+  2742.2,
+  2742.2,
+  2742.2,
+  43686.7,
+  43686.7,
+  70528.5,
+  70528.5,
+  70528.5
+ ]
+}
