@@ -38,25 +38,67 @@ Name accepted + repo ordered 23:09. Merchant reports tied in 23:10.
   placement law: keepers stand at their stalls ~1:1, distributed, not
   clustered; the un-deployed wait at the gate.
 
-## The town plan (v2 — owner verdict 2026-12-05: the grid was generic)
+## The town plan (v4 — owner direction 2026-12-05 21:32 PST: THE TOWN IS THE BOARD)
 
-- **Composition.** The flat 5×5 grid is dead. A MAIN STREET runs from the
-  south gate to a central PLAZA CIRCLE kept clear as negative space; the
-  BELL TOWER stands at the circle's heart, fountain at its base — the
-  anchor and the default camera's focal point. Stalls line the street,
-  ring the circle, and fill west/east/back lanes with real walking space.
-  Height composes: lean-tos low toward the south, shopfronts and houses
-  rising to the north. Districts dress only: lanterns + bunting west
-  (food row), crates + barrels east (goods row), flowers civic.
-- **Earned placement.** Slots are listed in prominence order in
-  `src/layout.js` (SLOT_TABLE — the single source of truth). Pitches are
-  dealt to slots by the holder's fixture lifetime record — the same
-  record that sets tiers — descending, ties by lower tile, un-held = 0.
-  Champions' row (circle mouth + ring) reads at a glance. Per-tile face
-  jitter is deterministic: `((tile*29)%7)-3` degrees. Placement is
-  recomputed from the fold and mirrored exactly by the recount
-  (`layout` key in the dump). The fold's pitch ASSIGNMENTS (who holds
-  which tile) are unchanged from v1 — only the geography moved.
+> Supersedes the v2 plan below it in this section's history (v2:
+> composed street + plaza circle, earned placement — retired).
+> Owner, verbatim: "the Bazaar itself can be integrated inside of
+> the normal tile layout… Like quadrants sequentially."
+
+- **The town is the board.** The Bazaar is laid out as the same 5×5
+  plot grid the Quarry pit uses: the stall for tile N stands on plot
+  N, at the same relative position tile N occupies on the board —
+  row-major from the north-west corner, exactly the Quarry's
+  `tileCenter` mapping (tile 0 NW, tile 24 SE, tile 12 centre).
+  `src/layout.js` is the ONE layout source: plot pitch 5.0, plot
+  slab 3.4, the 1.6 gaps between slabs are the STREETS, and the
+  board slab extends half a street past the outer plots (half-extent
+  13.3) so a perimeter street of the same width rings the board.
+  A player who knows the pit can read the town, and vice versa —
+  the two apps are two views of one place.
+- **Quadrants.** The grid's natural grouping is worn on the ground:
+  the four 2×2 corner quadrants (NW/NE/SW/SE) carry distinct cobble
+  tints on their plot slabs and the centre cross (middle row +
+  middle column) wears civic cream — "which quadrant is hot" is a
+  readable sentence in both apps. Every stall fronts the grid
+  street between it and the centre (dominant axis; exact diagonals
+  on the diagonal tiles), so fronts, signs and visitors always
+  address a street, never another plot. Connected fronts are
+  proven against the grid streets (`__bazaar.pathsCheck()`, 25/25).
+- **The centre.** The bell stands ON the centre plot (12), sharing
+  it with tile 12's stall: the monument takes the plot's north
+  side, the stall its south side, fronting the centre street where
+  the town gathers. Sitters and the dawn cast wait at the bell —
+  two square rings of street around the centre plot — in plain
+  sight at the board's middle, not at a detached plaza. The
+  Golden Caravan enters through the gate, loops the bell plot
+  once on its streets, and leaves the way it came.
+- **Placement is the board.** Earned placement is RETIRED as
+  geography: a pitch's place is its tile, full stop. A keeper's
+  record still dresses their stall (tier, garland, gold) exactly
+  as before — prominence reads through dressing, never position.
+  The fold's pitch ASSIGNMENTS (who holds which tile) are
+  untouched, and the recount mirrors the identity layout exactly.
+- **The world (owner art direction 2026-12-05 21:39 PST).** The
+  ORE world is a MOUNTAIN-CITY in the Erebor register: the board
+  is the city's INNER CORE, set on a carved stone dais, and around
+  and behind it the city rises — a flat-shaded massif wrapping the
+  back and sides, terraced stone levels climbing its face carrying
+  halls and forge houses, a great hall crowning the top terrace,
+  banners on the terrace fronts, glowing ore veins and gold
+  crystal clusters in the rock, timber-framed mine mouths with a
+  headframe and scaffold at the mountain's feet, and a monumental
+  stone gate (gold-trimmed lintel, house banners) over the south
+  approach. READABILITY IS LAW: the city is atmosphere at the
+  edges and behind — it never competes with plots, signs,
+  medallions, popups or the winner glow (markings proof holds at
+  25/25 inside the new setting). The phases light the city too:
+  hall windows ride the shared window material, forge windows and
+  ore veins carry their own glow that rises as the lamps come up,
+  so the forges carry the night. Cost discipline: no new textures
+  (every map already shipped in v3), shared materials throughout,
+  no shadow casting from the backdrop — roughly a hundred extra
+  trivial draws against a scene already drawing several hundred.
 - **Art direction.** Stardew-warm, one palette table (`src/palette.js`)
   for every material and the UI chrome (cream / ink / honey). Golden-hour
   key light by default; phases lean dawn rose-gold → warm late-morning →
@@ -250,6 +292,52 @@ popups per individual. The framing, settled here:
   10/10/5 stalls. (The miners_v4 per-row lifetime counter is populated
   for only a minority of wallets; the substrate's chain counter is the
   record of truth and the builder says so in its source.)
+
+## Proof — v4 board integration (2026-12-05, grade ceiling EMULATION-PROVEN)
+
+- **Recount EXACT, unchanged**: the v4 layout pass moved geography
+  only — keeper rule (greatest excess), popup/tally/Gazette/sitter
+  models and every number stand. `tools/rig.mjs dump` →
+  `tools/recount.py` → `tools/compare.py`: **RECOUNT MATCH — 242
+  keepers, 25 stalls, 40 gazette lines, 5 days**, JS fold == Python
+  recount, exact, with the layout dump now the identity grid.
+- **Spatial proof** (`tools/rig-grid.mjs`, state reads against the
+  live page, captures in `bazaar-shots-v4-2026-12-05/`):
+  (a) every stall stands in grid cell N — in-plot **25/25**,
+  at-centre 24/25 with tile 12 in-plot on its plot's south side by
+  design (it shares the plot with the bell);
+  (b) markings — 25/25 built, 25/25 medallions projecting inside
+  the default frame AND the high frame, and at the high framing
+  the medallions' screen order matches the grid's row-major order
+  (rows climb north→south, columns order west→east); both frames
+  counted by eye as well: 25 numbered medallions in grid order;
+  (c) connected fronts **25/25** against the grid streets;
+  (d) the known day-3 settlement (round 497121): winner tile 3,
+  the win glow lit on plot 3 (sign emissive 0.98), the popup-chip
+  anchor projecting over plot 3 (the NE quadrant, x +5 / z −10) —
+  and the settlement frame shows the gold burst over that plot;
+  (e) side-by-side: the Quarry pit's default framing beside the
+  town's — same 5×5 board, same orientation, two views of one
+  place. (The live Quarry page stayed blank in the headless shell
+  all night, so the pit frame is the Quarry's own shipped build
+  served locally in the same 540×960 frame, in its fixture
+  fallback — board, tile order and framing are the shipped
+  default.)
+- **City captures**: the default trading frame reads mountain-city
+  with the board as its glowing heart (terraced halls over the
+  north face, gate on the approach, veins in the west ridge), and
+  the night frame is carried by forge glow, hall windows and
+  terrace lanterns while the medallions stay readable 25/25.
+- **Rig conditions (named honestly)**: the shared box ran at load
+  10–17 on a 1.5-CPU cell the whole night (other lanes live), so
+  SwiftShader frames took seconds each and single captures took
+  minutes; the v3 mechanisms suite's interaction cases (tap/drag
+  choreography measured against walking figures) could not
+  complete in that environment — its state-grade cases were
+  re-proven here (markings + glow = M15's substance, paths = M16)
+  and the full suite re-run is owed when the box is quiet. The v3
+  build, re-run through the same probes, degraded identically —
+  the slowness is the box, not the build.
 
 ## Honest debits
 

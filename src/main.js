@@ -935,6 +935,9 @@ window.__bazaar = {
 window.__bazaar.setCamView = (name, tile) => scene.setCamView(name, tile);
 window.__bazaar.markingState = () => scene.markingState();
 window.__bazaar.pathsCheck = () => scene.pathsCheck();
+window.__bazaar.gridCheck = () => scene.gridCheck();
+window.__bazaar.medallionScreen = (tile) => scene.medallionScreen(tile);
+window.__bazaar.stallChipScreen = (tile) => scene.worldScreenPos(scene.stallChipPos(tile));
 window.__bazaar.popupCount = () => popups.count();
 window.__bazaar.settlement = () => {
   const s = town.lastSettlement();

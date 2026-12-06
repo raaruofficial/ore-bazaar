@@ -82,19 +82,42 @@ def fmt_ore(raw):
     return _to_fixed(raw / 1e11, 2)
 
 
-SLOT_TABLE = [
-    (3.0, 7.3, -158), (-3.0, 7.3, 158), (5.87, 5.87, -135), (-5.87, 5.87, 135),
-    (8.3, 0, -90), (-8.3, 0, 90), (5.87, -5.87, -45), (0, -8.3, 0),
-    (-5.87, -5.87, 45), (-3.4, 10.4, 90), (3.4, 10.4, -90), (-3.4, 13.6, 90),
-    (3.4, 13.6, -90), (-12.2, 5.5, 90), (12.2, 5.5, -90), (-3.4, 16.8, 90),
-    (3.4, 16.8, -90), (-12.2, 0.5, 90), (12.2, 0.5, -90), (-1.9, -11.8, 0),
-    (-12.2, -4.5, 90), (12.2, -4.5, -90), (1.9, -11.8, 0), (-5.6, -11.8, 0),
-    (5.6, -11.8, 0),
-]
+# THE BOARD GRID (v4 — mirrors src/layout.js exactly): tile N
+# stands on plot N, row-major from the north-west corner on a
+# 5.0 pitch; tile 12 shares its plot with the bell (stall on the
+# plot's south side). Facing = dominant axis toward the centre,
+# exact diagonals on diagonal tiles.
+PITCH = 5.0
 
 
-def jitter_deg(tile):
-    return ((tile * 29) % 7) - 3
+def plot_of(tile):
+    row, col = tile // 5, tile % 5
+    return (col - 2) * PITCH, (row - 2) * PITCH
+
+
+def face_deg_of(tile):
+    if tile == 12:
+        return 0
+    col, row = (tile % 5) - 2, (tile // 5) - 2
+    ax, az = abs(col), abs(row)
+    if ax > az:
+        return 90 if col < 0 else -90
+    if az > ax:
+        return 0 if row < 0 else 180
+    if col < 0 and row < 0:
+        return 45
+    if col > 0 and row < 0:
+        return -45
+    if col < 0 and row > 0:
+        return 135
+    return -135
+
+
+def stand_of(tile):
+    x, z = plot_of(tile)
+    if tile == 12:
+        return x, z + 1.0
+    return x, z
 
 
 class Keeper:
@@ -539,19 +562,11 @@ def main():
             dark = len(hk.days) >= 2 and (dd is None or not dd["went"])
         stalls.append({"tile": t, "holder": h, "tier": tier, "dark": dark})
 
-    def lifetime_of(tile):
-        h = holder_of(tile)
-        if not h:
-            return 0
-        rec = records.get(h)
-        return rec["lifetime_deployed_lamports"] if rec and rec["lifetime_deployed_lamports"] else 0
-
-    order = sorted(range(25), key=lambda t: (-lifetime_of(t), t))
     layout = [None] * 25
-    for rank, t in enumerate(order):
-        sx, sz, sface = SLOT_TABLE[rank]
-        layout[t] = {"tile": t, "slot": rank, "x": sx, "z": sz,
-                     "faceDeg": sface + jitter_deg(t)}
+    for t in range(25):
+        sx, sz = stand_of(t)
+        layout[t] = {"tile": t, "slot": t, "x": sx, "z": sz,
+                     "faceDeg": face_deg_of(t)}
 
     out = {
         "daysClosed": days_closed,

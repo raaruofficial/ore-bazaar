@@ -4,20 +4,21 @@ import { createParticles } from './particles.js';
 import { createKeepers, liveryFor } from './keepers.js';
 import { createCrowd } from './crowd.js';
 import { buildStall, setStallDark, setStallGarland, setStallLampIntensity } from './stalls.js';
-import { SLOT_TABLE, districtOf } from './layout.js';
+import { plotOf, stallStandOf, faceDegOf, quadrantOf, districtOf, BOARD_HALF, PLOT } from './layout.js';
 import { computePaths } from './paths.js';
 import { tex } from './textures.js';
 import { PAL } from './palette.js';
 import { mulberry32 } from './feed.js';
 
-// The town — ORE BAZAAR v2. A composed market town, not a grid:
-// a main street runs from the south gate to a plaza circle; the
-// bell tower stands at the circle's heart with its fountain; the
-// 25 pitches are DEALT to composed slots by earned placement
-// (layout.js) — champions' row at the circle mouth and ring, the
-// quiet to the back lanes — with real walking space between
-// stalls. Every surface wears a real CC0 texture (textures.js)
-// tinted from the one palette; the light is golden-hour first.
+// The town — ORE BAZAAR v4. THE TOWN IS THE BOARD: the market
+// is the Quarry pit's own 5x5 grid (layout.js) — the stall for
+// tile N stands on plot N, numbered the board's way, fronts on
+// the grid streets, the bell on the centre plot. The ground is
+// fully worked: plot slabs tinted by quadrant (the centre cross
+// in civic cream), streets in the gaps, a perimeter street and
+// the south approach. Every surface wears a real CC0 texture
+// (textures.js) tinted from the one palette; the light is
+// golden-hour first.
 //
 // Mechanisms are the hardened set (owner 2026-12-05): unified
 // pointer gestures (tap = pointer-up, <=10px, <=600ms; pinch is
@@ -25,9 +26,12 @@ import { mulberry32 } from './feed.js';
 // (overshoot impossible), distance-aware focus bias, drag detaches
 // snap, tap-away preserves user zoom, double-tap-empty goes home.
 
-const AZ_BASE = (40 * Math.PI) / 180;
-const EL_BASE = (46 * Math.PI) / 180;
-const HOME_TARGET = new THREE.Vector3(0, 0.2, 2.6);
+// The home camera wears the Quarry's own angles (az 45, el 41)
+// and its fit law, so the two apps frame the one place the same
+// way — the side-by-side correlation is visible, not asserted.
+const AZ_BASE = (45 * Math.PI) / 180;
+const EL_BASE = (41 * Math.PI) / 180;
+const HOME_TARGET = new THREE.Vector3(0, 0, 0);
 const GROUND_Y = 0.04;
 
 const HEAT_STOPS = [
@@ -38,38 +42,54 @@ const HEAT_STOPS = [
   new THREE.Color(0xef4444)
 ];
 
-// placement: tile -> { x, z, faceRad, slot }
+// placement: tile -> { x, z, faceRad, slot } — the board grid
+// (layout.js is the one source; slot === tile by construction).
 const placement = new Array(25);
-function setPlacement(tile, slot) {
-  const s = SLOT_TABLE[slot];
-  placement[tile] = { x: s.x, z: s.z, faceRad: (s.faceDeg * Math.PI) / 180, slot };
+function setPlacement(tile) {
+  const s = stallStandOf(tile);
+  placement[tile] = {
+    x: s.x, z: s.z,
+    faceRad: (faceDegOf(tile) * Math.PI) / 180,
+    slot: tile
+  };
 }
-for (let t = 0; t < 25; t++) setPlacement(t, t);
+for (let t = 0; t < 25; t++) setPlacement(t);
 
 function stallAnchor(tile) {
   const p = placement[tile];
   return { x: p.x, z: p.z, face: p.faceRad };
 }
 
+// A point on the square ring of street at half-extent h around
+// the centre, by arclength s in [0, 8h). Sides run south, east,
+// north, west — the ring is street all the way round.
+function ringPoint(h, s) {
+  const side = Math.floor(s / (2 * h)) % 4;
+  const t = s - Math.floor(s / (2 * h)) * 2 * h;
+  if (side === 0) return { x: -h + t, z: h };
+  if (side === 1) return { x: h, z: h - t };
+  if (side === 2) return { x: h - t, z: -h };
+  return { x: -h, z: -h + t };
+}
+
 function gatePoint(i, n) {
-  // The cast waits in town: two files along the main street for
-  // the first twenty, then a loose arc across the ring road's
-  // south rim — sitters idle in the street and plaza, in plain
-  // sight (v3: not going to a stall is a visible state, and a
-  // 40-figure cast no longer fits the street alone).
-  const file = i % 2;
-  const row = Math.floor(i / 2);
-  if (row < 10) {
-    return {
-      x: (file ? 1.55 : -1.55) + ((i * 13) % 3 - 1) * 0.06,
-      y: GROUND_Y,
-      z: 16.4 - row * 0.82
-    };
+  // The cast waits AT THE BELL: two square rings of street
+  // around the centre — the inner ring on the streets bounding
+  // the bell plot (half 2.5), the outer on the streets bounding
+  // the centre 3x3 (half 7.5). Sitters idle at the centre in
+  // plain sight (not going to a stall is a visible state), and
+  // at dawn the whole town gathers here before it disperses to
+  // the stalls. Figures face the bell (keepers.js aims them at
+  // the origin from their gate point).
+  const innerCount = Math.min(n, Math.ceil(n * 0.4));
+  let p;
+  if (i < innerCount) {
+    p = ringPoint(2.5, ((i + 0.5) * 20) / Math.max(1, innerCount));
+  } else {
+    const outerCount = Math.max(1, n - innerCount);
+    p = ringPoint(7.5, (((i - innerCount) + 0.5) * 60) / outerCount);
   }
-  const k = i - 20;
-  const mid = (Math.max(0, n - 20) - 1) / 2;
-  const a = (k - mid) * 0.085;
-  return { x: Math.sin(a) * 8.8, y: GROUND_Y, z: Math.cos(a) * 8.8 };
+  return { x: p.x, y: GROUND_Y, z: p.z };
 }
 
 const PHASES = {
@@ -135,6 +155,8 @@ export function createScene(canvas) {
     color: 0x8a6a42, emissive: 0xffca7a, emissiveIntensity: 0.15, roughness: 0.6
   });
   let waterMat = null;
+  let forgeMat = null;   // forge-glow windows of the mountain city
+  let veinMat = null;    // glowing ore veins in the rock
 
   // ---------------- ground + town dressing ----------------
   {
@@ -147,87 +169,103 @@ export function createScene(canvas) {
     grass.receiveShadow = true;
     scene.add(grass);
 
-    const cobbleMat = new THREE.MeshStandardMaterial({ map: tex('cobble', 4.5, 4.5), color: 0xe6d8b8, roughness: 0.97 });
-    const circle = new THREE.Mesh(new THREE.CylinderGeometry(7.0, 7.0, 0.09, 36), cobbleMat);
-    circle.position.y = -0.005;
-    circle.receiveShadow = true;
-    scene.add(circle);
-    const ringRoad = new THREE.Mesh(new THREE.RingGeometry(7.0, 10.4, 40),
-      new THREE.MeshStandardMaterial({ map: tex('cobble', 6, 6), color: 0xd8c8a6, roughness: 0.97 }));
-    ringRoad.rotation.x = -Math.PI / 2;
-    ringRoad.position.y = 0.005;
-    ringRoad.receiveShadow = true;
-    scene.add(ringRoad);
-    const street = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.09, 13.5),
-      new THREE.MeshStandardMaterial({ map: tex('cobble', 1.6, 4.5), color: 0xe6d8b8, roughness: 0.97 }));
-    street.position.set(0, -0.005, 12.6);
-    street.receiveShadow = true;
-    scene.add(street);
+    // THE BOARD (v4): one cobble slab under the whole 5x5 grid.
+    // Every point of it that is not a plot is street — the grid
+    // lines between plots, a perimeter street of the same width,
+    // and the south approach running from the board's edge out
+    // to the gate. No decorative void: plot, street, or centre.
+    const cobbleMat = new THREE.MeshStandardMaterial({ map: tex('cobble', 7, 7), color: 0xdccdaa, roughness: 0.97 });
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(BOARD_HALF * 2, 0.09, BOARD_HALF * 2), cobbleMat);
+    slab.position.y = -0.005;
+    slab.receiveShadow = true;
+    scene.add(slab);
+    const approach = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.09, 19.7 - BOARD_HALF),
+      new THREE.MeshStandardMaterial({ map: tex('cobble', 1, 2.2), color: 0xdccdaa, roughness: 0.97 }));
+    approach.position.set(0, -0.005, (BOARD_HALF + 19.7) / 2);
+    approach.receiveShadow = true;
+    scene.add(approach);
 
-    const dirtMat = new THREE.MeshStandardMaterial({ map: tex('dirt', 6, 2), color: PAL.dirtPath, roughness: 1 });
-    const backLane = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.07, 3.8), dirtMat);
-    backLane.position.set(0, -0.01, -11.8);
-    backLane.receiveShadow = true;
-    scene.add(backLane);
-    for (const sx of [-12.2, 12.2]) {
-      const lane = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.07, 13.5),
-        new THREE.MeshStandardMaterial({ map: tex('dirt', 2, 6), color: PAL.dirtPath, roughness: 1 }));
-      lane.position.set(sx, -0.01, 0.5);
-      lane.receiveShadow = true;
-      scene.add(lane);
+    // Plot slabs: each plot's own ground, paving tinted by
+    // QUADRANT — four warm corners and the centre cross in civic
+    // cream — so the grid's grouping reads at town framing and
+    // "which quadrant is hot" is a sentence in both apps. The
+    // slab top sits flush with the heat pad's top (0.07).
+    const QUAD_TINTS = {
+      NW: 0xe9d3ac, NE: 0xe7bfa0, SW: 0xd2d4a4, SE: 0xeed096, cross: 0xf2e3c2
+    };
+    const plotMats = {};
+    for (const q of Object.keys(QUAD_TINTS)) {
+      plotMats[q] = new THREE.MeshStandardMaterial({
+        map: tex('cobble', 1.3, 1.3), color: QUAD_TINTS[q], roughness: 0.97
+      });
+    }
+    const plotGeo = new THREE.BoxGeometry(PLOT, 0.05, PLOT);
+    for (let t = 0; t < 25; t++) {
+      const c = plotOf(t);
+      const m = new THREE.Mesh(plotGeo, plotMats[quadrantOf(t)]);
+      m.position.set(c.x, 0.045, c.z);
+      m.receiveShadow = true;
+      scene.add(m);
     }
   }
 
-  // bell tower at the plaza heart + fountain at its base
+  // The bell at the board's centre: the tower + fountain stand
+  // on the CENTRE PLOT (12), on its north side — tile 12's stall
+  // trades on the same plot's south side. The monument is scaled
+  // to share a plot: fountain basin r ~0.95 around the plinth,
+  // the tower rising ~5.2 over the board's middle.
   const bellPivot = new THREE.Group();
   let bellT = 99;
   {
+    const monument = new THREE.Group();
+    monument.position.set(0, 0, -0.95);
+    scene.add(monument);
     const stoneMat = new THREE.MeshStandardMaterial({ map: tex('rock', 2, 2), color: PAL.stone, roughness: 1 });
     const plasterMat = new THREE.MeshStandardMaterial({ map: tex('plaster', 2, 3), color: PAL.cream, roughness: 0.95 });
     // fountain basin
-    const basin = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.5, 0.46, 22, 1, true), stoneMat);
-    basin.position.y = 0.23;
+    const basin = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.03, 0.34, 20, 1, true), stoneMat);
+    basin.position.y = 0.24;
     basin.castShadow = true; basin.receiveShadow = true;
-    scene.add(basin);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.1, 8, 26), stoneMat);
+    monument.add(basin);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.07, 8, 22), stoneMat);
     rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.47;
+    rim.position.y = 0.42;
     rim.castShadow = true;
-    scene.add(rim);
+    monument.add(rim);
     waterMat = new THREE.MeshStandardMaterial({
       color: PAL.water, roughness: 0.15, metalness: 0.05,
       emissive: 0xffc36b, emissiveIntensity: 0.05, transparent: true, opacity: 0.94
     });
-    const water = new THREE.Mesh(new THREE.CircleGeometry(2.3, 22), waterMat);
+    const water = new THREE.Mesh(new THREE.CircleGeometry(0.92, 20), waterMat);
     water.rotation.x = -Math.PI / 2;
-    water.position.y = 0.36;
-    scene.add(water);
+    water.position.y = 0.35;
+    monument.add(water);
     // tower: plinth, shaft, belfry, terracotta cap
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.1, 0.6, 10), stoneMat);
-    plinth.position.y = 0.3;
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.58, 0.42, 10), stoneMat);
+    plinth.position.y = 0.28;
     plinth.castShadow = true;
-    scene.add(plinth);
-    const shaft = new THREE.Mesh(new RoundedBoxGeometry(1.55, 4.1, 1.55, 2, 0.05), plasterMat);
-    shaft.position.y = 2.55;
+    monument.add(plinth);
+    const shaft = new THREE.Mesh(new RoundedBoxGeometry(1.0, 3.1, 1.0, 2, 0.05), plasterMat);
+    shaft.position.y = 2.0;
     shaft.castShadow = true; shaft.receiveShadow = true;
-    scene.add(shaft);
-    const belfry = new THREE.Mesh(new RoundedBoxGeometry(1.8, 0.95, 1.8, 2, 0.04),
+    monument.add(shaft);
+    const belfry = new THREE.Mesh(new RoundedBoxGeometry(1.18, 0.7, 1.18, 2, 0.04),
       new THREE.MeshStandardMaterial({ map: tex('wood', 2, 1), color: PAL.honeyDark, roughness: 0.95 }));
-    belfry.position.y = 5.05;
+    belfry.position.y = 3.9;
     belfry.castShadow = true;
-    scene.add(belfry);
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(1.65, 1.25, 4),
+    monument.add(belfry);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(1.1, 0.95, 4),
       new THREE.MeshStandardMaterial({ map: tex('roof', 2, 1), color: 0xffffff, roughness: 0.95 }));
-    cap.position.y = 6.1;
+    cap.position.y = 4.7;
     cap.rotation.y = Math.PI / 4;
     cap.castShadow = true;
-    scene.add(cap);
-    bellPivot.position.set(0, 5.3, 0);
+    monument.add(cap);
+    bellPivot.position.set(0, 4.05, -0.95);
     const bell = new THREE.Mesh(
-      new THREE.SphereGeometry(0.4, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      new THREE.SphereGeometry(0.28, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62),
       new THREE.MeshStandardMaterial({ map: tex('metal'), color: 0xd8a83c, emissive: 0x6a4a08, emissiveIntensity: 0.5, roughness: 0.35, metalness: 0.55, side: THREE.DoubleSide })
     );
-    bell.position.y = -0.3;
+    bell.position.y = -0.22;
     bellPivot.add(bell);
     scene.add(bellPivot);
   }
@@ -247,21 +285,22 @@ export function createScene(canvas) {
       l.position.set(x, 2.36, z);
       scene.add(l);
     }
-    for (const aDeg of [30, 150, 210, 330]) {
-      const a = (aDeg * Math.PI) / 180;
-      lampPost(Math.sin(a) * 6.3, Math.cos(a) * 6.3);
+    // four lamps dress the bell plot's corners; a sagging string
+    // of lights crosses the approach at the gate arch
+    for (const sx of [-1.55, 1.55]) {
+      for (const sz of [-1.55, 1.55]) lampPost(sx, sz);
     }
-    lampPost(-2.7, 12.2);
-    lampPost(2.7, 12.2);
     for (let i = 0; i < 5; i++) {
       const t = i / 4;
       const l = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), lampPostMat);
-      l.position.set(-2.7 + t * 5.4, 2.28 - Math.sin(t * Math.PI) * 0.34, 12.2);
+      l.position.set(-2.7 + t * 5.4, 4.32 - Math.sin(t * Math.PI) * 0.34, 15.2);
       scene.add(l);
     }
   }
 
-  // trees: round blob canopies on tapered trunks around the edges
+  // trees: round blob canopies on tapered trunks — the SOUTH
+  // foreground only now (the mountain city owns the back and
+  // sides): a green skirt at the frame's lower corners.
   {
     const rand = mulberry32(4242);
     const trunkMat = new THREE.MeshStandardMaterial({ map: tex('wood'), color: PAL.honeyDark, roughness: 1 });
@@ -271,10 +310,10 @@ export function createScene(canvas) {
     const blobGeo = new THREE.IcosahedronGeometry(0.85, 1);
     for (let i = 0; i < 15; i++) {
       const a = (i / 15) * Math.PI * 2 + rand() * 0.3;
-      // keep the south gate sector clear (the street walks out there)
-      const toSouth = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
-      if (Math.cos(a) > 0.86) continue;
-      const r = 16.5 + rand() * 3.5;
+      // south sector only, and the approach stays clear
+      if (Math.cos(a) < 0.42) continue;
+      if (Math.abs(Math.sin(a)) < 0.22) continue;
+      const r = 18.5 + rand() * 3.5;
       const x = Math.sin(a) * r, z = Math.cos(a) * r * 1.08;
       const trunk = new THREE.Mesh(trunkGeo, trunkMat);
       trunk.position.set(x, 0.6, z);
@@ -289,60 +328,316 @@ export function createScene(canvas) {
         blob.castShadow = true;
         scene.add(blob);
       }
-      void toSouth;
     }
   }
 
-  // houses: the town's own rooftops — taller to the north (the
-  // skyline rises behind the market), the gate left open south
+  // ---------------- THE MOUNTAIN CITY (v4 art direction) ------
+  // Owner, 2026-12-05 21:39 PST: "make it feel like an ore
+  // themed city — we have our inner core with tiles and
+  // everything but the background is something awesome. Think
+  // erebor." The board is the city's INNER CORE; around and
+  // behind it rises the ORE mountain-city: a carved massif
+  // wrapping the back and sides, terraced stone levels climbing
+  // its face carrying halls and forge houses, glowing ore veins
+  // in the rock, mine mouths and scaffolds at its feet. It is
+  // ATMOSPHERE at the edges and behind — painted in layered,
+  // low geometry (shared materials, no new textures, no shadow
+  // casting) — and it never competes with the board: the plots,
+  // signs and medallions keep the frame's contrast and centre.
+  // The day phases light it too: hall windows ride the shared
+  // window material, forge windows and ore veins carry their
+  // own glow that the frame loop raises as the lamps come up,
+  // so the forges carry the night.
   {
-    const rand = mulberry32(777);
-    const wallMats = [PAL.cream, PAL.creamDark, 0xeccfb2].map((c) =>
+    // NOTE on the colours: rock.jpg is a near-black basalt (mean
+    // RGB ~30/255), so these materials carry >1 multiplier
+    // colours — a hex tint can only multiply the texture DOWN
+    // into black. The multipliers lift the rock's own detail
+    // into a warm mid-stone (near range) and a cooler, darker
+    // blue-grey (far range, for depth).
+    const rockNear = new THREE.MeshStandardMaterial({
+      map: tex('rock', 9, 9), color: new THREE.Color(2.7, 2.45, 2.15), roughness: 1, flatShading: true
+    });
+    const rockFar = new THREE.MeshStandardMaterial({
+      map: tex('rock', 9, 9), color: new THREE.Color(1.75, 1.65, 2.0), roughness: 1, flatShading: true
+    });
+    const stoneMat = new THREE.MeshStandardMaterial({ map: tex('rock', 2, 1), color: new THREE.Color(2.1, 1.95, 1.7), roughness: 1 });
+    const wallMats = [PAL.cream, PAL.creamDark, 0xd9c4a5].map((c) =>
       new THREE.MeshStandardMaterial({ map: tex('plaster', 2, 2), color: c, roughness: 0.97 }));
-    const roofMats = [0xffffff, 0xf3e2d2, 0xffe9d6].map((c) =>
+    const roofMats = [0xffffff, 0xf3e2d2, 0xd8dde2].map((c) =>
       new THREE.MeshStandardMaterial({ map: tex('roof', 2, 1), color: c, roughness: 0.97 }));
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2 + rand() * 0.16;
-      if (Math.cos(a) > 0.88) continue; // south gate gap
-      const rx = 20.5 + rand() * 2.0, rz = 22 + rand() * 2.0;
-      const x = Math.sin(a) * rx, z = Math.cos(a) * rz;
-      const northness = THREE.MathUtils.clamp(-Math.cos(a), 0, 1);
-      const w = 2.2 + rand() * 1.3;
-      const h = 1.7 + northness * 1.7 + rand() * 0.7;
-      const house = new THREE.Mesh(new RoundedBoxGeometry(w, h, w * 0.85, 2, 0.05), wallMats[i % 3]);
-      house.position.set(x, h / 2 - 0.04, z);
-      house.rotation.y = -a;
-      house.castShadow = true;
-      scene.add(house);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.82, 1.0 + rand() * 0.5, 4), roofMats[i % 3]);
-      roof.position.set(x, h + 0.45, z);
-      roof.rotation.y = -a + Math.PI / 4;
-      roof.castShadow = true;
-      scene.add(roof);
-      const win = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.42), windowMat);
-      const inward = Math.atan2(-x, -z);
-      win.position.set(x + Math.sin(inward) * (w * 0.44), h * 0.55, z + Math.cos(inward) * (w * 0.44));
-      win.rotation.y = inward;
-      scene.add(win);
+    const timberMat = new THREE.MeshStandardMaterial({ map: tex('wood'), color: PAL.honeyDark, roughness: 0.95 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x120d0a, roughness: 1 });
+    forgeMat = new THREE.MeshStandardMaterial({
+      map: tex('fabric'), color: 0xff9a3c, emissive: 0xff7a1a, emissiveIntensity: 0.7, roughness: 0.6
+    });
+    veinMat = new THREE.MeshStandardMaterial({
+      map: tex('metal'), color: 0xa8741c, emissive: 0xffb020, emissiveIntensity: 0.5,
+      roughness: 0.4, metalness: 0.4
+    });
+    const bannerMats = [0x9a3b2e, 0xc9962e].map((c) =>
+      new THREE.MeshStandardMaterial({ map: tex('fabric', 1, 2), color: c, roughness: 0.9 }));
+
+    // the stone dais the inner core sits on — a carved terrace
+    // of the mountain itself, board slab and approach on top
+    const dais = new THREE.Mesh(new THREE.BoxGeometry(37, 0.06, 37),
+      new THREE.MeshStandardMaterial({ map: tex('rock', 8, 8), color: 0x8d7c66, roughness: 1 }));
+    dais.position.y = -0.03;
+    dais.receiveShadow = true;
+    scene.add(dais);
+
+    // the massif: chunky flat-shaded rock, near range wrapping
+    // back and sides, far range behind for depth
+    const rockGeo = new THREE.IcosahedronGeometry(1, 2);
+    function mass(x, y, z, sx, sy, sz, mat, ry) {
+      const m = new THREE.Mesh(rockGeo, mat);
+      m.position.set(x, y, z);
+      m.scale.set(sx, sy, sz);
+      m.rotation.y = ry;
+      scene.add(m);
+      return m;
+    }
+    mass(0, 5, -44, 34, 26, 14, rockNear, 0.4);       // the great peak
+    mass(-27, 2, -28, 18, 13, 13, rockNear, 1.1);    // west shoulder
+    mass(27, 2, -28, 18, 13, 13, rockNear, 2.2);     // east shoulder
+    mass(-34, 0, -2, 12, 10, 19, rockNear, 0.2);     // west ridge
+    mass(34, 0, -2, 12, 10, 19, rockNear, 1.5);      // east ridge
+    mass(-38, 6, -50, 24, 20, 14, rockFar, 0.7);     // far range
+    mass(34, 8, -52, 26, 23, 15, rockFar, 1.9);
+
+    // terraces climbing the face + the halls they carry
+    const hallGeoCache = new Map();
+    function hall(x, yTop, z, w, h, d, i, forge) {
+      const g = new THREE.Group();
+      const key = w + '|' + h + '|' + d;
+      if (!hallGeoCache.has(key)) {
+        hallGeoCache.set(key, {
+          wall: new THREE.BoxGeometry(w, h, d),
+          roof: new THREE.ConeGeometry(w * 0.78, h * 0.5 + 0.5, 4)
+        });
+      }
+      const geo = hallGeoCache.get(key);
+      const wall = new THREE.Mesh(geo.wall, wallMats[i % 3]);
+      wall.position.y = h / 2;
+      g.add(wall);
+      const roof = new THREE.Mesh(geo.roof, roofMats[i % 3]);
+      roof.position.y = h + (h * 0.5 + 0.5) / 2;
+      roof.rotation.y = Math.PI / 4;
+      g.add(roof);
+      const winMat = forge ? forgeMat : windowMat;
+      const nw = forge ? 1 : 2;
+      for (let k = 0; k < nw; k++) {
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(forge ? 0.62 : 0.34, forge ? 0.5 : 0.42), winMat);
+        win.position.set(nw === 1 ? 0 : (k - 0.5) * w * 0.42, h * 0.48, d / 2 + 0.02);
+        g.add(win);
+      }
+      g.position.set(x, yTop, z);
+      scene.add(g);
+      return g;
+    }
+    const terraces = [
+      { top: 4.2, w: 30, z: -21.5, d: 4.5 },
+      { top: 7.6, w: 22, z: -24.5, d: 4.2 },
+      { top: 11.0, w: 14, z: -27.5, d: 4.0 }
+    ];
+    for (const t of terraces) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(t.w, 1.2, t.d), stoneMat);
+      m.position.set(0, t.top - 0.6, t.z);
+      scene.add(m);
+    }
+    // terrace halls (deterministic — the city is a place, not a draw)
+    const T1 = [[-12.5, 2.6, 1.9], [-8, 3.2, 2.4], [-3.5, 2.8, 2.0], [3.5, 3.0, 2.2], [8, 2.7, 2.5]];
+    T1.forEach(([x, w, h], i) => hall(x, 4.2, -21.6, w, h, 2.2, i, false));
+    hall(12.5, 4.2, -21.6, 3.0, 2.3, 2.4, 5, true);            // east forge, first terrace
+    const T2 = [[-6.5, 2.6, 1.8], [-3, 3.0, 2.2], [0.5, 2.7, 1.9], [4, 3.1, 2.3], [7.5, 2.6, 1.8]];
+    T2.forEach(([x, w, h], i) => hall(x, 7.6, -24.6, w, h, 2.1, i + 1, false));
+    hall(-9.8, 7.6, -24.6, 2.9, 2.1, 2.3, 8, true);           // west forge, second terrace
+    hall(10, 7.6, -24.6, 2.8, 2.0, 2.2, 9, false);
+    hall(-5, 11.0, -27.6, 2.4, 1.7, 2.0, 10, false);
+    hall(5, 11.0, -27.6, 2.4, 1.7, 2.0, 11, false);
+    // the great hall crowns the face — the city's seat
+    {
+      const g = hall(0, 11.0, -27.8, 5.6, 3.6, 3.0, 12, false);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.22, 3.2),
+        new THREE.MeshStandardMaterial({ map: tex('metal'), color: PAL.gold, emissive: 0x6a4a08, emissiveIntensity: 0.4, roughness: 0.4, metalness: 0.5 }));
+      trim.position.y = 3.6;
+      g.add(trim);
+      const bigWin = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.7), forgeMat);
+      bigWin.position.set(0, 1.8, 1.52);
+      g.add(bigWin);
+    }
+    // banners hang from the terrace fronts — house colours
+    // against the stone
+    const bannerGeo = new THREE.BoxGeometry(0.85, 2.4, 0.06);
+    const bannerSpots = [
+      [-10, 2.9, -19.1], [-3.3, 2.9, -19.1], [3.3, 2.9, -19.1], [10, 2.9, -19.1],
+      [-6, 6.3, -22.3], [6, 6.3, -22.3], [-3.4, 9.7, -25.4], [3.4, 9.7, -25.4]
+    ];
+    bannerSpots.forEach(([x, y, z], i) => {
+      const b = new THREE.Mesh(bannerGeo, bannerMats[i % 2]);
+      b.position.set(x, y, z);
+      scene.add(b);
+    });
+    // terrace lantern strings: one instanced draw of warm orbs
+    // along the terrace fronts (the shared lamp material rides
+    // the phase loop — they come up at dusk with the town's)
+    {
+      const orbGeo = new THREE.SphereGeometry(0.1, 8, 6);
+      const spots = [];
+      for (const t of terraces) {
+        const n = Math.floor(t.w / 2.6);
+        for (let k = 0; k <= n; k++) {
+          spots.push([ -t.w / 2 + (k * t.w) / n, t.top + 0.32, t.z + t.d / 2 + 0.15 ]);
+        }
+      }
+      const orbs = new THREE.InstancedMesh(orbGeo, lampPostMat, spots.length);
+      const dummy = new THREE.Object3D();
+      spots.forEach(([x, y, z], i) => {
+        dummy.position.set(x, y, z);
+        dummy.updateMatrix();
+        orbs.setMatrixAt(i, dummy.matrix);
+      });
+      scene.add(orbs);
+    }
+    // carved buttresses flank the terraces — worked rock
+    // pillars the city's levels lean on, and the face the ore
+    // veins run down
+    for (const sx of [-13.5, 13.5]) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(5.5, 8.4, 2.2), rockNear);
+      b.position.set(sx, 4.2, -23.5);
+      scene.add(b);
+    }
+    // ore veins: glowing seams in the buttress rock and on the
+    // ridges' inner faces
+    function vein(x, y, z, len, rz, ry) {
+      const v = new THREE.Mesh(new THREE.BoxGeometry(0.26, len, 0.1), veinMat);
+      v.position.set(x, y, z);
+      v.rotation.set(0, ry || 0, rz);
+      scene.add(v);
+    }
+    vein(-14.5, 5.2, -22.35, 3.2, 0.6);
+    vein(-12.3, 3.4, -22.35, 2.4, -0.4);
+    vein(14.5, 5.0, -22.35, 3.0, -0.6);
+    vein(12.4, 3.6, -22.35, 2.4, 0.45);
+    vein(-22.4, 3.5, -4, 3.2, 0.8, Math.PI / 2);
+    vein(22.4, 3.0, -5, 3.0, -0.8, Math.PI / 2);
+    // gold crystal clusters at the vein feet and mine mouths
+    const crystalGeo = new THREE.OctahedronGeometry(0.22);
+    const crystalSpots = [
+      [-8.6, 4.45, -20.2], [7.3, 4.45, -20.4], [-4.2, 7.85, -23.3], [9.8, 7.85, -23.1],
+      [-13.2, 0.35, -13.6], [-15.6, 0.3, -14.2], [13.4, 0.35, -13.8], [15.8, 0.3, -14.0],
+      [-21.5, 0.4, -2.2], [21.5, 0.35, -3.1]
+    ];
+    crystalSpots.forEach(([x, y, z], i) => {
+      const c = new THREE.Mesh(crystalGeo, veinMat);
+      c.position.set(x, y, z);
+      c.scale.setScalar(0.7 + ((i * 37) % 5) * 0.22);
+      c.rotation.set(i * 0.7, i * 1.1, 0);
+      scene.add(c);
+    });
+    // mine mouths at the mountain's feet: foothill mounds with
+    // timber-framed dark openings, a headframe over the west
+    // mouth, a scaffold tower by the east
+    function mineMouth(x, z, flip) {
+      const g = new THREE.Group();
+      const mound = new THREE.Mesh(rockGeo, rockNear);
+      mound.scale.set(4.6, 3.1, 3.6);
+      mound.position.y = 0.2;
+      g.add(mound);
+      const mouth = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.0, 0.3), darkMat);
+      mouth.position.set(0, 0.95, 1.55);
+      g.add(mouth);
+      const postGeo = new THREE.BoxGeometry(0.16, 2.2, 0.16);
+      for (const px of [-0.95, 0.95]) {
+        const p = new THREE.Mesh(postGeo, timberMat);
+        p.position.set(px, 1.05, 1.6);
+        g.add(p);
+      }
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.18, 0.18), timberMat);
+      lintel.position.set(0, 2.12, 1.6);
+      g.add(lintel);
+      g.position.set(x, 0, z);
+      g.rotation.y = flip ? -0.35 : 0.35;
+      scene.add(g);
+      return g;
+    }
+    mineMouth(-14, -16.5, false);
+    mineMouth(14, -16.5, true);
+    {
+      // headframe: two slanted legs, a crossbar, a wheel
+      const legGeo = new THREE.BoxGeometry(0.14, 3.4, 0.14);
+      for (const s of [-1, 1]) {
+        const leg = new THREE.Mesh(legGeo, timberMat);
+        leg.position.set(-14 + s * 0.55, 1.65, -13.6);
+        leg.rotation.z = s * 0.32;
+        scene.add(leg);
+      }
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.14, 0.14), timberMat);
+      bar.position.set(-14, 3.25, -13.6);
+      scene.add(bar);
+      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.06, 8, 18),
+        new THREE.MeshStandardMaterial({ map: tex('metal'), color: 0x8a8a8a, roughness: 0.5, metalness: 0.5 }));
+      wheel.position.set(-14, 2.95, -13.6);
+      scene.add(wheel);
+    }
+    {
+      // scaffold tower by the east mouth: four posts, two
+      // platforms, cross braces — the workings in progress
+      const postGeo = new THREE.BoxGeometry(0.12, 3.6, 0.12);
+      for (const px of [-0.7, 0.7]) {
+        for (const pz of [-0.7, 0.7]) {
+          const p = new THREE.Mesh(postGeo, timberMat);
+          p.position.set(17.6 + px, 1.8, -12.8 + pz);
+          scene.add(p);
+        }
+      }
+      for (const y of [1.8, 3.55]) {
+        const plat = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.1, 1.7), timberMat);
+        plat.position.set(17.6, y, -12.8);
+        scene.add(plat);
+      }
+      const braceGeo = new THREE.BoxGeometry(0.08, 2.2, 0.08);
+      for (const s of [-1, 1]) {
+        const b = new THREE.Mesh(braceGeo, timberMat);
+        b.position.set(17.6 + s * 0.7, 0.9, -12.8);
+        b.rotation.z = s * 0.6;
+        scene.add(b);
+      }
     }
   }
 
-  // gate arch at the street's south end
+  // THE MONUMENTAL GATE (v4): the mountain-city's door, in
+  // stone — two pylons and a gold-trimmed lintel over the
+  // approach, house banners hanging beneath it. The caravan and
+  // the crowd enter the inner core through it.
   {
-    const postMat = new THREE.MeshStandardMaterial({ map: tex('wood'), color: PAL.honeyDark, roughness: 0.95 });
-    for (const sx of [-2.9, 2.9]) {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 3.1, 8), postMat);
-      p.position.set(sx, 1.55, 18.6);
+    const stoneMat = new THREE.MeshStandardMaterial({ map: tex('rock', 2, 3), color: new THREE.Color(2.2, 2.05, 1.8), roughness: 1 });
+    const trimMat = new THREE.MeshStandardMaterial({
+      map: tex('metal'), color: PAL.gold, emissive: 0x6a4a08, emissiveIntensity: 0.4, roughness: 0.4, metalness: 0.5
+    });
+    for (const sx of [-2.7, 2.7]) {
+      const p = new THREE.Mesh(new RoundedBoxGeometry(1.3, 4.6, 1.3, 2, 0.05), stoneMat);
+      p.position.set(sx, 2.3, 15.2);
       p.castShadow = true;
       scene.add(p);
-      const l = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), lampPostMat);
-      l.position.set(sx, 3.0, 18.6);
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.13, 9, 7), lampPostMat);
+      l.position.set(sx, 4.78, 15.2);
       scene.add(l);
     }
-    const beam = new THREE.Mesh(new RoundedBoxGeometry(6.4, 0.28, 0.24, 2, 0.05), postMat);
-    beam.position.set(0, 3.15, 18.6);
-    beam.castShadow = true;
-    scene.add(beam);
+    const lintel = new THREE.Mesh(new RoundedBoxGeometry(6.8, 0.8, 1.5, 2, 0.05), stoneMat);
+    lintel.position.set(0, 4.85, 15.2);
+    lintel.castShadow = true;
+    scene.add(lintel);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(6.9, 0.16, 1.55), trimMat);
+    trim.position.set(0, 4.4, 15.2);
+    scene.add(trim);
+    const bannerMats = [0x9a3b2e, 0xc9962e].map((c) =>
+      new THREE.MeshStandardMaterial({ map: tex('fabric', 1, 2), color: c, roughness: 0.9 }));
+    [-1.4, 1.4].forEach((x, i) => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.6, 0.06), bannerMats[i % 2]);
+      b.position.set(x, 3.55, 15.2);
+      scene.add(b);
+    });
   }
 
   // grass tufts + flower patches in the negative space (instanced)
@@ -357,18 +652,15 @@ export function createScene(canvas) {
     const flowerCols = [new THREE.Color(PAL.rose), new THREE.Color(PAL.butter), new THREE.Color(0xf3e5c8), new THREE.Color(PAL.terracotta)];
     const dummy = new THREE.Object3D();
     const clear = (x, z) => {
-      const r = Math.hypot(x, z);
-      if (r < 10.8) return false;                                  // circle + ring road
-      if (Math.abs(x) < 3.6 && z > 4) return false;                // street
-      if (Math.abs(Math.abs(x) - 12.2) < 1.9 && z > -7 && z < 8) return false; // side lanes
-      if (Math.abs(z + 11.8) < 2.2 && Math.abs(x) < 9.5) return false;         // back lane
+      if (Math.abs(x) < 18.9 && Math.abs(z) < 18.9) return false; // board + dais
+      if (Math.abs(x) < 2.6 && z > 12) return false;               // the approach
       return true;
     };
     let ti = 0, fi = 0, guard = 0;
     while ((ti < 170 || fi < 70) && guard++ < 3000) {
       const a = rand() * Math.PI * 2;
-      const r = 11 + rand() * 8.5;
-      const x = Math.sin(a) * r, z = Math.cos(a) * r * 1.1;
+      const r = 19.6 + rand() * 9;
+      const x = Math.sin(a) * r, z = Math.cos(a) * r;
       if (!clear(x, z)) continue;
       if (ti < 170) {
         dummy.position.set(x, 0.1, z);
@@ -537,7 +829,7 @@ export function createScene(canvas) {
           tile: s.tile,
           golden: !!s.golden,
           dark: !!s.dark,
-          district: districtOf(SLOT_TABLE[st.slot >= 0 ? st.slot : s.tile])
+          district: districtOf(stallAnchor(s.tile))
         });
         const a = stallAnchor(s.tile);
         g.position.set(a.x, 0.07, a.z);
@@ -554,24 +846,21 @@ export function createScene(canvas) {
   }
 
   // ---------------- the Golden Caravan ----------------
-  // Down the main street from the gate, once around the fountain,
-  // and back out — the road finally means something.
+  // In through the monumental gate on the eastern centre street
+  // (x = +2.5), once around the bell plot on its streets, and
+  // back out the same way — the circuit follows the grid.
   const caravan = new THREE.Group();
   let caravanT = -1;
   const caravanCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 19.8),
-    new THREE.Vector3(0, 0, 13),
-    new THREE.Vector3(0.6, 0, 8.6),
-    new THREE.Vector3(3.2, 0, 4.7),
-    new THREE.Vector3(4.5, 0, 0.6),
-    new THREE.Vector3(3.4, 0, -3.2),
-    new THREE.Vector3(0.6, 0, -4.6),
-    new THREE.Vector3(-3.0, 0, -3.4),
-    new THREE.Vector3(-4.5, 0, 0.4),
-    new THREE.Vector3(-3.2, 0, 4.5),
-    new THREE.Vector3(-0.6, 0, 8.6),
-    new THREE.Vector3(0, 0, 13),
-    new THREE.Vector3(0, 0, 19.8)
+    new THREE.Vector3(2.5, 0, 20.5),
+    new THREE.Vector3(2.5, 0, 10),
+    new THREE.Vector3(2.5, 0, 2.5),
+    new THREE.Vector3(-2.5, 0, 2.5),
+    new THREE.Vector3(-2.5, 0, -2.5),
+    new THREE.Vector3(2.5, 0, -2.5),
+    new THREE.Vector3(2.5, 0, 2.5),
+    new THREE.Vector3(2.5, 0, 10),
+    new THREE.Vector3(2.5, 0, 20.5)
   ]);
   {
     const wood = new THREE.MeshStandardMaterial({ map: tex('wood'), color: PAL.honey, roughness: 0.9 });
@@ -617,7 +906,7 @@ export function createScene(canvas) {
   const fx = createParticles(scene);
   const keepers = createKeepers({ stallAnchor, gatePoint });
   scene.add(keepers.group);
-  const crowd = createCrowd({ stallAnchor, gatePos: { x: 0, z: 17.4 }, plazaHalf: 13 });
+  const crowd = createCrowd({ stallAnchor, gatePos: { x: 0, z: 15.6 }, plazaHalf: 13 });
   crowd.group.position.y = GROUND_Y;
   scene.add(crowd.group);
 
@@ -736,10 +1025,12 @@ export function createScene(canvas) {
   }
 
   // ---------------- camera (desired-state discipline) -------------
+  // the fit box is the BOARD (the mountain city overflows the
+  // frame on purpose — backdrop, not subject)
   const fitCorners = [];
-  for (const sx of [-14.5, 14.5]) {
-    for (const y of [0, 5]) {
-      for (const sz of [-14, 19.5]) {
+  for (const sx of [-BOARD_HALF, BOARD_HALF]) {
+    for (const y of [0, 5.5]) {
+      for (const sz of [-BOARD_HALF, BOARD_HALF]) {
         fitCorners.push(new THREE.Vector3(sx, y, sz));
       }
     }
@@ -776,8 +1067,8 @@ export function createScene(canvas) {
     const ndcW = maxX - minX;
     const ndcH = maxY - minY;
     fitDistance = camera.aspect < 1
-      ? TRIAL * (ndcW / 1.92)
-      : TRIAL * (ndcH / 1.8);
+      ? TRIAL * (ndcW / 2.24)
+      : TRIAL * (ndcH / 1.92);
   }
 
   const cam = {
@@ -1011,6 +1302,11 @@ export function createScene(canvas) {
     lanternLight.intensity = lightNow.lantern * 90;
     lampPostMat.emissiveIntensity = lightNow.lamp * 0.85;
     windowMat.emissiveIntensity = 0.12 + lightNow.lamp * 0.5;
+    // the mountain city lights with the phases too: forge
+    // windows burn brighter and the ore veins surface as the
+    // lamps come up — the forges carry the night
+    if (forgeMat) forgeMat.emissiveIntensity = 0.55 + lightNow.lamp * 1.5;
+    if (veinMat) veinMat.emissiveIntensity = 0.35 + lightNow.lamp * 1.05;
     if (waterMat) waterMat.emissiveIntensity = 0.04 + lightNow.lamp * 0.1;
 
     for (let t = 0; t < 25; t++) {
@@ -1163,6 +1459,47 @@ export function createScene(canvas) {
     };
   }
 
+  // SPATIAL PROOF (v4): every stall stands on its own plot.
+  // Reads the LIVE stall groups against layout.js: a stall is
+  // in-plot when its group position falls inside plot N's slab;
+  // at-centre when it stands exactly on the plot centre (24 of
+  // 25 — tile 12 shares its plot with the bell and stands on
+  // the plot's south side by design).
+  function gridCheck() {
+    const tiles = [];
+    let inPlot = 0, atCentre = 0;
+    for (let t = 0; t < 25; t++) {
+      const p = plotOf(t);
+      const g = stallGroups[t];
+      const entry = {
+        tile: t, plot: { x: p.x, z: p.z }, row: p.row, col: p.col,
+        quadrant: quadrantOf(t), faceDeg: faceDegOf(t),
+        pos: g ? { x: Math.round(g.position.x * 100) / 100, z: Math.round(g.position.z * 100) / 100 } : null,
+        inPlot: false, atCentre: false
+      };
+      if (g) {
+        entry.inPlot = Math.abs(g.position.x - p.x) <= PLOT / 2 && Math.abs(g.position.z - p.z) <= PLOT / 2;
+        entry.atCentre = Math.abs(g.position.x - p.x) < 0.01 && Math.abs(g.position.z - p.z) < 0.01;
+        if (entry.inPlot) inPlot++;
+        if (entry.atCentre) atCentre++;
+      }
+      tiles.push(entry);
+    }
+    return { inPlot, atCentre, total: 25, tiles };
+  }
+
+  // Screen position of a tile's medallion (viewport px) — the
+  // markings-readability proof projects every medallion at a
+  // named framing and counts what lands readable in frame.
+  function medallionScreen(tile) {
+    const g = stallGroups[tile];
+    const mk = g && g.userData ? g.userData.marking : null;
+    if (!mk) return null;
+    const v = new THREE.Vector3();
+    mk.medallion.getWorldPosition(v);
+    return worldScreenPos(v);
+  }
+
   // Named camera framings for the rig (and any future tour):
   // 'town' = the default framing the owner reads the market in;
   // 'high' = the plan view that proves the ground connects;
@@ -1251,6 +1588,8 @@ export function createScene(canvas) {
     worldScreenPos,
     stallChipPos,
     pathsCheck,
+    gridCheck,
+    medallionScreen,
     setCamView,
     setRegulars: (ids) => keepers.setRegulars(ids),
     fireBeacon: (id) => keepers.fireBeacon(id),

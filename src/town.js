@@ -560,17 +560,13 @@ export function createTownTracker() {
     };
   }
 
-  // Earned placement (v2 town plan): where each tile's stall sits
-  // in the world, dealt by the holder's fixture lifetime record —
-  // the same record that sets tiers. Pure function of the fold;
-  // the recount mirrors it exactly (layout.js + recount.py).
+  // The layout of record (v4): tile -> its plot on the board.
+  // The town IS the board (layout.js) — position is identity,
+  // never dealt; a holder's record dresses the stall (tier),
+  // never moves it. Pure function; the recount mirrors it
+  // exactly (layout.js + recount.py).
   function layout() {
-    return computeLayout((tile) => {
-      const h = holderOf(tile);
-      if (!h) return 0;
-      const rec = records.get(h);
-      return rec ? rec.lifetime_deployed_lamports : 0;
-    });
+    return computeLayout();
   }
 
   function dump() {

@@ -1,86 +1,115 @@
-// THE TOWN PLAN — where the 25 pitches SIT in the world (v2,
-// owner verdict 2026-12-05: the flat 5x5 grid was sterile, crowded,
-// generic). The fold still assigns HOLDERS to tiles exactly as v1;
-// this module decides the geography those tiles are rendered at:
+// THE TOWN PLAN — v4 (owner direction 2026-12-05 21:32 PST):
+// THE TOWN IS THE BOARD. The Bazaar is laid out as the same 5x5
+// plot grid the Quarry pit uses — the stall for tile N stands on
+// plot N, at the same relative position tile N occupies on the
+// board, numbered the board's own way (row-major from the
+// north-west corner, exactly as the Quarry's tileCenter):
 //
-//   - a MAIN STREET runs from the south gate (z ~ +18) to a central
-//     PLAZA CIRCLE, kept clear as negative space;
-//   - the BELL TOWER stands at the circle's heart, fountain at its
-//     base — the composition's anchor;
-//   - stalls line the street, ring the circle, and fill mid and
-//     back lanes with real walking space between them;
-//   - EARNED PLACEMENT: slots are listed in PROMINENCE ORDER and
-//     pitches are dealt to them by their holder's fixture lifetime
-//     record (the same record that sets stall tiers) — champions'
-//     row first, the quiet and the un-held to the back lanes. Who
-//     is prime is readable at a glance, and the rule is recounted
-//     (tools/recount.py mirrors this table and the ranking rule).
+//        z=-10 (north)
+//          0   1   2   3   4
+//          5   6   7   8   9
+//   x=-10 10  11  12  13  14  x=+10
+//         15  16  17  18  19
+//         20  21  22  23  24
+//          z=+10 (south)
 //
+// A player who knows the pit can read the town, and vice versa:
+// the two apps are two views of one place. This module is the
+// ONE layout source — stall positions, paths, plot ground and
+// the rig's spatial assertions all derive from these numbers.
+//
+// What v4 retires: v2's composed street/plaza geography and the
+// earned-placement deal (pitches dealt to composed slots by the
+// holder's lifetime record). Geography is no longer earned — it
+// is the board. A keeper's record still dresses their stall
+// (tier, garland, gold) exactly as before; prominence reads
+// through the dressing, never through position. The fold's pitch
+// ASSIGNMENTS (who holds which tile) are untouched, and the
+// recount (tools/recount.py) mirrors this module exactly.
+//
+// Geometry: plots on a PITCH grid; each plot's ground slab is
+// PLOT wide, so the gaps between slabs are the STREETS (STREET
+// wide) — circulation follows the grid. The board slab extends
+// HALF a street past the outer plots (BOARD_HALF), giving a
+// perimeter street of the same width. The bell stands on the
+// centre plot (12), sharing it with tile 12's stall: the
+// monument occupies the plot's north side, the stall its south
+// side, fronting the south-centre street where the town gathers.
+
+export const PITCH = 5.0;                    // plot centre spacing
+export const PLOT = 3.4;                     // plot slab width
+export const STREET = PITCH - PLOT;          // 1.6 — street width
+export const BOARD_HALF = 2 * PITCH + PLOT / 2 + STREET; // 13.3 — slab half-extent
+
+// The board's own mapping (the Quarry's tileCenter, verbatim):
+// tile N -> row floor(N/5) north->south, col N%5 west->east.
+export function plotOf(tile) {
+  const row = Math.floor(tile / 5);
+  const col = tile % 5;
+  return { x: (col - 2) * PITCH, z: (row - 2) * PITCH, row, col };
+}
+
+// Where the stall GROUP stands on its plot. Every stall stands
+// at its plot centre — except tile 12, which shares its plot
+// with the bell monument: the stall takes the plot's south side
+// (the monument its north), still ON plot 12.
+export function stallStandOf(tile) {
+  const p = plotOf(tile);
+  if (tile === 12) return { x: p.x, z: p.z + 1.0 };
+  return { x: p.x, z: p.z };
+}
+
+// Facing: every stall fronts the grid street between it and the
+// centre — the dominant axis toward the centre, exact diagonals
+// on the diagonal tiles, so a stall's front (and its sign, and
+// its visitors) always addresses a street, never another plot.
 // faceDeg: 0 faces south (+z), 90 east (+x), 180 north, -90 west.
-// A stall's true face adds a small deterministic jitter per tile
-// (hand-placed feel, never random per load).
+// Tile 12 faces south, onto the gathering street.
+export function faceDegOf(tile) {
+  if (tile === 12) return 0;
+  const col = (tile % 5) - 2;          // -2..2, west->east
+  const row = Math.floor(tile / 5) - 2; // -2..2, north->south
+  const ax = Math.abs(col), az = Math.abs(row);
+  if (ax > az) return col < 0 ? 90 : -90;      // face east/west toward centre
+  if (az > ax) return row < 0 ? 0 : 180;       // face south/north toward centre
+  // exact diagonal: face the centre corner-to-corner
+  if (col < 0 && row < 0) return 45;
+  if (col > 0 && row < 0) return -45;
+  if (col < 0 && row > 0) return 135;
+  return -135;
+}
 
-export const SLOT_TABLE = [
-  { x: 3.0, z: 7.3, faceDeg: -158 },   // 0  circle mouth, east — champions' row
-  { x: -3.0, z: 7.3, faceDeg: 158 },   // 1  circle mouth, west
-  { x: 5.87, z: 5.87, faceDeg: -135 }, // 2  ring south-east
-  { x: -5.87, z: 5.87, faceDeg: 135 }, // 3  ring south-west
-  { x: 8.3, z: 0, faceDeg: -90 },      // 4  ring east
-  { x: -8.3, z: 0, faceDeg: 90 },      // 5  ring west
-  { x: 5.87, z: -5.87, faceDeg: -45 }, // 6  ring north-east
-  { x: 0, z: -8.3, faceDeg: 0 },       // 7  ring north
-  { x: -5.87, z: -5.87, faceDeg: 45 }, // 8  ring north-west
-  { x: -3.4, z: 10.4, faceDeg: 90 },   // 9  main street west, near
-  { x: 3.4, z: 10.4, faceDeg: -90 },   // 10 main street east, near
-  { x: -3.4, z: 13.6, faceDeg: 90 },   // 11 main street west, mid
-  { x: 3.4, z: 13.6, faceDeg: -90 },   // 12 main street east, mid
-  { x: -12.2, z: 5.5, faceDeg: 90 },   // 13 west lane, south (lantern row)
-  { x: 12.2, z: 5.5, faceDeg: -90 },   // 14 east lane, south (goods row)
-  { x: -3.4, z: 16.8, faceDeg: 90 },   // 15 main street west, gate
-  { x: 3.4, z: 16.8, faceDeg: -90 },   // 16 main street east, gate
-  { x: -12.2, z: 0.5, faceDeg: 90 },   // 17 west lane, mid
-  { x: 12.2, z: 0.5, faceDeg: -90 },   // 18 east lane, mid
-  { x: -1.9, z: -11.8, faceDeg: 0 },   // 19 back lane, inner west
-  { x: -12.2, z: -4.5, faceDeg: 90 },  // 20 west lane, north
-  { x: 12.2, z: -4.5, faceDeg: -90 },  // 21 east lane, north
-  { x: 1.9, z: -11.8, faceDeg: 0 },    // 22 back lane, inner east
-  { x: -5.6, z: -11.8, faceDeg: 0 },   // 23 back lane, west
-  { x: 5.6, z: -11.8, faceDeg: 0 }     // 24 back lane, east
-];
+// The grid's natural grouping: four 2x2 corner quadrants and the
+// centre cross (middle row + middle column). The ground wears
+// this structure (plot-slab tint per quadrant, civic cream on
+// the cross) so "which quadrant is hot" reads in both apps.
+export function quadrantOf(tile) {
+  const row = Math.floor(tile / 5);
+  const col = tile % 5;
+  if (row === 2 || col === 2) return 'cross';
+  if (row < 2 && col < 2) return 'NW';
+  if (row < 2 && col > 2) return 'NE';
+  if (row > 2 && col < 2) return 'SW';
+  return 'SE';
+}
 
-// District dressing by slot geography (presentation only): the
+// District dressing by plot geography (presentation only): the
 // west flank is the lantern-lit food row, the east flank the
-// goods-and-crates row, the civic heart keeps its own dress.
-export function districtOf(slot) {
-  if (slot.x <= -4) return 'food';
-  if (slot.x >= 4) return 'goods';
+// goods-and-crates row, the centre column keeps civic dress.
+export function districtOf(pos) {
+  if (pos.x <= -4) return 'food';
+  if (pos.x >= 4) return 'goods';
   return 'civic';
 }
 
-// Deterministic per-tile face jitter, -3..+3 degrees (integer math,
-// identical in the Python recount).
-export function jitterDeg(tile) {
-  return ((tile * 29) % 7) - 3;
-}
-
-// Earned placement: rank the 25 tiles by holder lifetime deployed
-// (descending; un-held tiles count 0), ties by lower tile first.
-// Rank r takes SLOT_TABLE[r]. `lifetimeOf(tile)` returns lamports.
-// Returns an array indexed by tile: { tile, slot, x, z, faceDeg }.
-export function computeLayout(lifetimeOf) {
-  const order = [];
-  for (let t = 0; t < 25; t++) order.push({ tile: t, life: lifetimeOf(t) || 0 });
-  order.sort((a, b) => (b.life - a.life) || (a.tile - b.tile));
+// The layout of record: tile -> its plot on the board. Identity
+// by construction (slot === tile — the v2 "slot" survives in the
+// dump shape only, so recount comparisons stay line-for-line).
+export function computeLayout() {
   const out = new Array(25);
-  order.forEach((e, rank) => {
-    const s = SLOT_TABLE[rank];
-    out[e.tile] = {
-      tile: e.tile,
-      slot: rank,
-      x: s.x,
-      z: s.z,
-      faceDeg: s.faceDeg + jitterDeg(e.tile)
-    };
-  });
+  for (let t = 0; t < 25; t++) {
+    const s = stallStandOf(t);
+    out[t] = { tile: t, slot: t, x: s.x, z: s.z, faceDeg: faceDegOf(t) };
+  }
   return out;
 }

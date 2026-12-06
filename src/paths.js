@@ -1,40 +1,46 @@
 // ORE BAZAAR — connected ground (owner requirement 2026-12-05:
 // "there are no clear pathways going up to certain stalls, they
-// are floating"). In v2 the stalls and the ground were placed
-// independently and reconciled by eye; back-row stalls sat on
-// dirt pads in open grass.
+// are floating"). v4 keeps the law and changes the map: THE TOWN
+// IS THE BOARD (layout.js) — the streets are the grid lines
+// between the plots, and every stall's path is DERIVED from its
+// plot: an apron strip running from the stall's front, along its
+// facing, until it reaches a grid street. A stall cannot land
+// where the paths don't reach, because the path is computed from
+// the same numbers as the stall. The scene renders these strips;
+// the rig asserts 25/25 fronts connected (tools +
+// __bazaar.pathsCheck share this module).
 //
-// The rule now: ONE layout source. The town fold's SLOT_TABLE is
-// the only place stall positions exist, and every stall's path is
-// DERIVED from its slot — an apron strip running from the stall's
-// front, along its facing, until it reaches ground that already
-// connects (plaza disc, ring road, main street, back lane, side
-// lanes). A stall can never land somewhere the paths don't reach,
-// because the path is computed from the same numbers as the stall.
-// The scene renders these strips; the rig asserts 25/25 fronts
-// connected (tools + __bazaar.pathsCheck share this module).
-//
-// Geometry mirrors scene.js: plaza disc r 7 at origin; ring road
-// annulus r 7..10.4; main street box x[-2.8,2.8], z[5.9,19.3];
-// back lane box x[-8.75,8.75], z[-13.7,-9.9]; side lanes boxes
-// x[±10.9,±13.5], z[-6.3,7.3]. Ground level y=0 everywhere the
-// strips run (the street's z>10.4 stretch sits at plaza level).
+// Circulation (v4): every point of the board slab that is not on
+// a plot is street — the grid lines, the perimeter street, and
+// the south approach road from the board's edge to the gate.
 
-export function inCirculation(x, z) {
-  const r = Math.hypot(x, z);
-  if (r <= 10.45) return true;                                   // plaza + ring road
-  if (Math.abs(x) <= 2.85 && z >= 5.9 && z <= 19.4) return true; // main street
-  if (Math.abs(x) <= 8.8 && z >= -13.75 && z <= -9.85) return true; // back lane
-  if (Math.abs(Math.abs(x) - 12.2) <= 1.35 && z >= -6.35 && z <= 7.35) return true; // side lanes
-  return false;
+import { PITCH, PLOT, BOARD_HALF, plotOf } from './layout.js';
+
+const HALF_PLOT = PLOT / 2;
+
+// Is (x,z) on a plot slab? Cell-local test against the 5x5 grid.
+export function onPlot(x, z) {
+  if (Math.abs(x) > BOARD_HALF || Math.abs(z) > BOARD_HALF) return false;
+  const col = Math.round(x / PITCH + 2);
+  const row = Math.round(z / PITCH + 2);
+  if (col < 0 || col > 4 || row < 0 || row > 4) return false;
+  const c = plotOf(row * 5 + col);
+  return Math.abs(x - c.x) <= HALF_PLOT && Math.abs(z - c.z) <= HALF_PLOT;
 }
 
-// For each slot { x, z, faceDeg }: the apron from just in front of
-// the stall to the first circulation point along the facing.
-// Returns { tile, slot, cx, cz, len, rotY, frontX, frontZ,
-// endX, endZ, connected } — center/length/rotation describe the
-// strip mesh; connected is the proof bit (end inside circulation
-// AND strip length within sane bounds).
+export function inCirculation(x, z) {
+  // the south approach: board edge to the gate
+  if (Math.abs(x) <= 1.7 && z > BOARD_HALF && z <= 19.7) return true;
+  if (Math.abs(x) > BOARD_HALF || Math.abs(z) > BOARD_HALF) return false;
+  return !onPlot(x, z);
+}
+
+// For each layout entry { tile, x, z, faceDeg }: the apron from
+// just in front of the stall to the first circulation point along
+// the facing. Returns { tile, slot, cx, cz, len, rotY, frontX,
+// frontZ, endX, endZ, connected } — center/length/rotation
+// describe the strip mesh; connected is the proof bit (end inside
+// circulation AND strip length within sane bounds).
 export function computePaths(layout) {
   return layout.map((s) => {
     const rad = (s.faceDeg * Math.PI) / 180;
