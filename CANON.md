@@ -313,7 +313,8 @@ popups per individual. The framing, settled here:
   counted by eye as well: 25 numbered medallions in grid order;
   (c) connected fronts **25/25** against the grid streets;
   (d) the known day-3 settlement (round 497121): winner tile 3,
-  the win glow lit on plot 3 (sign emissive 0.98), the popup-chip
+  the win glow lit on plot 3 (sign emissive 0.96–0.98 across
+  runs — it pulses), the popup-chip
   anchor projecting over plot 3 (the NE quadrant, x +5 / z −10) —
   and the settlement frame shows the gold burst over that plot;
   (e) side-by-side: the Quarry pit's default framing beside the
